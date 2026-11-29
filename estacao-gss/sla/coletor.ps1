@@ -7,7 +7,7 @@
 $base = "C:\ProgramData\ssh-tunel"
 $saida = "$base\captura"
 $url = "https://zupsbgtoeoixfokzkjro.supabase.co/functions/v1/sla-coletor"
-$versao = "coletor-v10"
+$versao = "coletor-v11"
 # Configuracao por estacao (22/11): C:\ProgramData\ssh-tunel\estacao.json. Sem o arquivo, vale o PC do Marieta
 # (tela 1920x1080). O PC da Brenda (CEPON) tem o seu: Marieta e CEPON usam o mesmo Vue PACS e nao abrem juntos.
 $cfg = @{ unidade = "marieta"; grade_x = 487; grade_largura = 1425; grade_topo = 236; atualizar_x = 340; atualizar_y = 95 }
@@ -371,6 +371,12 @@ foreach ($item in $acum) {
 # letras que o OCR confunde com digito (O->0, l/I/|->1, S->5, B->8, Z->2).
 $colHora = $null
 if ($xsHora.Count -gt 0) { $o = @($xsHora | Sort-Object); $colHora = $o[[int]($o.Count / 2)] }
+# Coluna Hora guardada em disco (29/11): quando nenhuma hora da rodada sai como palavra isolada (o OCR cola a hora na
+# data ou no nome), $colHora ficava vazio e a 2a passada inteira (modelo de glifo, coluna normalizada) nao rodava.
+# Em 29/11 cinco linhas do PS, uma delas angio de cranio e pescoco, ficaram 1h08 fora do Sigma assim. A coluna e
+# fixa na tela da estacao: a ultima achada vale ate a proxima.
+if ($colHora) { try { Set-Content "$base\col_hora.txt" $colHora } catch {} }
+elseif (Test-Path "$base\col_hora.txt") { try { $colHora = [int](Get-Content "$base\col_hora.txt" -Raw).Trim() } catch {} }
 if ($colHora) {
   # Modelos de glifo a partir das horas lidas com segundos (ver Grade.Aprender).
   try { [Grade]::Carregar("$base\modelos_hora.txt") } catch {}
