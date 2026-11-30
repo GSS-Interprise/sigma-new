@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 
 // Dados do Raio-X do mercado (Fase 7). RPCs em supabase/migrations/20261109120000_bi_raiox.sql.
@@ -40,18 +40,23 @@ export type Esforco = {
 };
 
 // campanhaId (26/11): null = todas; ZENVIA_RAIOX = tudo o que saiu pela Zenvia (no Raio-X a Zenvia é uma campanha só).
-export type FiltroRaioX = { especialidadeId: string; uf: string | null; desde: string | null; campanhaId?: string | null };
+// campanhaIds (30/11): várias campanhas de uma vez; usado para "só o Sigma" na divisão Sigma × Zenvia.
+export type FiltroRaioX = { especialidadeId: string; uf: string | null; desde: string | null; campanhaId?: string | null; campanhaIds?: string[] };
 export const ZENVIA_RAIOX = "4f43ab5a-ba5b-d453-dc18-45e4a9177c54"; // md5('zenvia')::uuid, ver _raiox_contatos
 
 function useRpc<T>(nome: string, f: FiltroRaioX, enabled = true) {
+  const ids = f.campanhaIds?.length ? f.campanhaIds : f.campanhaId ? [f.campanhaId] : null;
   return useQuery({
-    queryKey: ["raiox", nome, f.especialidadeId, f.uf, f.desde, f.campanhaId ?? null],
+    queryKey: ["raiox", nome, f.especialidadeId, f.uf, f.desde, ids?.join(",") ?? null],
     enabled: enabled && !!f.especialidadeId,
     staleTime: 5 * 60_000,
+    // Troca de filtro (30/11, "demorou para carregar a Zenvia"): os números anteriores ficam na tela, esmaecidos,
+    // com "Atualizando…", em vez de sumir.
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc(nome, {
         p_especialidade_ids: [f.especialidadeId], p_ufs: f.uf ? [f.uf] : null, p_desde: f.desde,
-        p_campanha_ids: f.campanhaId ? [f.campanhaId] : null,
+        p_campanha_ids: ids,
       });
       if (error) throw error;
       return data as T;
@@ -59,7 +64,7 @@ function useRpc<T>(nome: string, f: FiltroRaioX, enabled = true) {
   });
 }
 
-export const useRaioXFunil = (f: FiltroRaioX) => useRpc<Funil>("bi_raiox_funil", f);
+export const useRaioXFunil = (f: FiltroRaioX, enabled = true) => useRpc<Funil>("bi_raiox_funil", f, enabled);
 export const useRaioXObjecoes = (f: FiltroRaioX) => useRpc<Objecoes>("bi_raiox_objecoes", f);
 export const useRaioXDestrava = (f: FiltroRaioX) => useRpc<Destrava>("bi_raiox_destrava", f);
 export const useRaioXEsforco = (f: FiltroRaioX, enabled: boolean) => useRpc<Esforco>("bi_raiox_esforco", f, enabled);

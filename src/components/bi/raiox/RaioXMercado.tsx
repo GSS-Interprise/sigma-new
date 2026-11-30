@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useSearchParams } from "react-router-dom";
 import { format, subDays, subMonths } from "date-fns";
-import { Pencil, Presentation } from "lucide-react";
+import { Loader2, Pencil, Presentation } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { cn } from "@/lib/utils";
 import { Apresentacao } from "./Apresentacao";
 import { BlocoFalas, BlocoGargalo, BlocoObjecoes, Fonte } from "./Blocos";
+import { BlocoAlcanceSemanas, BlocoOrigem, BlocoRespostas } from "./Graficos";
 import { ModoGestao } from "./ModoGestao";
 import { mil, useRaioXDestrava, useRaioXEsforco, useRaioXFunil, useRaioXObjecoes, ZENVIA_RAIOX, type FiltroRaioX } from "./useRaioX";
 
@@ -88,7 +89,15 @@ export function RaioXMercado() {
   const f = funil.data;
   // ?apresentar=1 abre a camada do hospital; fica na URL para recarregar e para mandar o link.
   const apresentando = modo === "apresentacao" && sp.get("apresentar") === "1";
-  const esforco = useRaioXEsforco(filtro, apresentando);
+  // 30/11: o alcance por semana também está na primeira tela, não só na apresentação.
+  const esforco = useRaioXEsforco(filtro, modo === "apresentacao");
+  // "Todas as campanhas" soma Sigma e Zenvia: a divisão por origem usa só as campanhas do Sigma de um lado e só a
+  // Zenvia do outro. Lista de campanhas vazia mandaria p_campanha_ids nulo (= todas): por isso o enabled.
+  const todas = !campId && modo === "apresentacao";
+  const idsSigma = useMemo(() => campanhas.map((c) => c.id), [campanhas]);
+  const funilSigma = useRaioXFunil({ ...filtro, campanhaIds: idsSigma }, todas && idsSigma.length > 0);
+  const funilZenvia = useRaioXFunil({ ...filtro, campanhaId: ZENVIA_RAIOX }, todas);
+  const atualizando = funil.isPlaceholderData || objecoes.isPlaceholderData || destrava.isPlaceholderData;
   // Hospital da vaga (27/11, Maikon: "o nome do hospital gigante em cima"). Campanha do Sigma: o do briefing da IA.
   // Zenvia: o da tabela zenvia_campanha_hospital, por especialidade, escrito aqui mesmo. ?hosp= da apresentação vence.
   const { data: hospZenvia } = useQuery({
@@ -120,7 +129,7 @@ export function RaioXMercado() {
             return n;
           }, { replace: true })}
           options={[
-            { value: "todas", label: "Todas as campanhas" },
+            { value: "todas", label: "Todas (Sigma + Zenvia)" },
             { value: ZENVIA_RAIOX, label: "Zenvia (disparos de fora do Sigma)" },
             ...campanhas.map((c) => ({ value: c.id, label: `${c.nome.trim()}${c.status === "ativa" ? "" : ` (${c.status})`}` })),
           ]}
@@ -149,6 +158,11 @@ export function RaioXMercado() {
           </SelectContent>
         </Select>
 
+        {atualizando && (
+          <span className="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
+            <Loader2 className="h-4 w-4 animate-spin" />Atualizando…
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {podeGestao && (
             <div className="inline-flex rounded-md border p-0.5" role="tablist">
@@ -183,14 +197,21 @@ export function RaioXMercado() {
           <p className="mt-1 text-sm text-muted-foreground">{mil(f.base_crm)} especialistas na base da GSS prontos para a primeira campanha.</p>
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className={cn("space-y-4 transition-opacity", atualizando && "opacity-60")} aria-busy={atualizando}>
           {campId && (
             <CabecalhoHospital
               local={local} esp={espNome} carregando={campId === ZENVIA_RAIOX && hospZenvia === undefined}
               editavel={campId === ZENVIA_RAIOX} especialidadeId={espId}
             />
           )}
-          <BlocoGargalo f={f} esp={espNome} uf={uf} kicker={`Raio-X do mercado · ${[campNome, espNome, uf].filter(Boolean).join(" · ")}`} />
+          <BlocoGargalo f={f} esp={espNome} uf={uf} kicker={`Raio-X do mercado · ${[campNome ?? "Sigma + Zenvia", espNome, uf].filter(Boolean).join(" · ")}`} />
+          {todas && f && (funilZenvia.data?.alcancados_whatsapp ?? 0) > 0 && (
+            <BlocoOrigem total={f} sigma={funilSigma.data} zenvia={funilZenvia.data} />
+          )}
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+            <BlocoRespostas f={f} o={objecoes.data} />
+            <BlocoAlcanceSemanas e={esforco.data} />
+          </div>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             <BlocoObjecoes o={objecoes.data} />
             <BlocoFalas o={objecoes.data} d={destrava.data} esp={espNome} uf={uf} />
