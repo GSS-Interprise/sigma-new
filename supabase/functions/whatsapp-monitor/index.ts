@@ -140,10 +140,13 @@ async function trafego(admin: any) {
   const { data: antes } = await admin.from("whatsapp_monitor_alertas").select("phone_e164, estado, detalhe").eq("categoria", "disponibilidade");
   const mapa = new Map((antes || []).map((a: any) => [a.phone_e164, a]));
   const mudou: string[] = [];
+  // O motivo traz contadores ("Nada chega deste número há 56 h") que mudam a cada rodada. Comparar o texto cru
+  // mandava um e-mail por hora para o mesmo problema (Raul, 30/11). Compara sem os números: só motivo novo avisa.
+  const semNumeros = (s: unknown) => String(s ?? "").replace(/\d+/g, "#");
   for (const n of agora || []) {
     const estado = n.disponibilidade === "disponivel" ? "ok" : "falha";
     const anterior: any = mapa.get(n.phone_e164);
-    if (estado === "falha" && (!anterior || anterior.estado === "ok" || anterior.detalhe !== n.disponibilidade_motivo)) {
+    if (estado === "falha" && (!anterior || anterior.estado === "ok" || semNumeros(anterior.detalhe) !== semNumeros(n.disponibilidade_motivo))) {
       mudou.push(`• ${n.phone_e164}: ${n.disponibilidade_motivo}`);
     }
     await admin.from("whatsapp_monitor_alertas").upsert({

@@ -306,7 +306,9 @@ async function checarExames(admin: any, forcar = false, unidades = UNIDADES, tes
       .eq("unidade", unidade).gt("fim", agora.toISOString());
     const { data: escala } = await admin.from("sla_plantao").select("id, papel, nome, telefone, email, modalidade")
       .eq("unidade", propria ? unidade : "marieta").lte("inicio", agora.toISOString()).gt("fim", agora.toISOString());
-    const plantonistas = (escala ?? []).filter((p: any) => p.papel === "plantonista");
+    // Plantonista sem telefone válido (cadastro errado no Sigma, 30/11) não recebe aviso: sem ninguém com telefone,
+    // o exame vira "sem escala" e cai no e-mail da coordenação. O saúde do SLA avisa o nome para corrigir o cadastro.
+    const plantonistas = (escala ?? []).filter((p: any) => p.papel === "plantonista" && dig(p.telefone).length >= 12);
 
     for (const e of exames) {
       const feitos = new Set<string>(ja.filter((a: any) => a.exame_id === e.id && a.passo_id).map((a: any) => a.passo_id));
