@@ -20,6 +20,9 @@ export type Particularidades = {
   ia_informa_valor: boolean | null;
   instrucoes_ia: string | null;
   duvida: string | null;
+  // Ordem do 1º contato por UF (30/11). A edge pode vir sem os campos (versão antiga): tratar como vazio.
+  ufs_primeiro?: string[];
+  ufs_depois?: string[];
 };
 
 export function ParticularidadesIA({ aplicado, onAplicar, rascunho }: {
@@ -95,6 +98,8 @@ function Chips({ p }: { p: Particularidades }) {
     p.ia_informa_valor === true && "IA pode passar o valor",
     p.ia_informa_valor === false && "IA não passa valor",
     p.instrucoes_ia && `Regra para a IA: ${p.instrucoes_ia}`,
+    p.ufs_primeiro?.length && `Recebem primeiro: ${p.ufs_primeiro.join(", ")}`,
+    p.ufs_depois?.length && `Por último: ${p.ufs_depois.join(", ")}`,
   ].filter(Boolean) as string[];
   if (!itens.length) return null;
   return (

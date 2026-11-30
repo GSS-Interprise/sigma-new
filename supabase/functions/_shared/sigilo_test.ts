@@ -60,3 +60,15 @@ Deno.test("normalizar: cidade oculta sem como falar cai no genérico; lixo vira 
   assertEquals(p.instrucoes_ia, null);
   assert(p.entendi.length > 0);
 });
+
+Deno.test("normalizar: estratégia de público por UF (eletrofisiologia, fora do RS primeiro)", () => {
+  const p = normalizarParticularidades({ ufs_depois: ["rs", "Rio Grande do Sul"], ufs_primeiro: "SC, PR, rs, XX" });
+  assertEquals(p.ufs_depois, ["RS"]);
+  assertEquals(p.ufs_primeiro, ["SC", "PR"]); // RS nas duas listas fica só em depois; XX não é UF
+});
+
+Deno.test("normalizar: sem ordem pedida, listas vazias", () => {
+  const p = normalizarParticularidades({ entendi: "ok" });
+  assertEquals(p.ufs_primeiro, []);
+  assertEquals(p.ufs_depois, []);
+});

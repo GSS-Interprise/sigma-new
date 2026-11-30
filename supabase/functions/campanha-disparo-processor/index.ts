@@ -288,7 +288,9 @@ serve(async (req) => {
       .select("id, lead_id, lead:lead_id(nome, phone_e164, especialidade, uf, cidade)")
       .eq("campanha_id", campanha_id)
       .eq("status", "frio")
+      .order("onda", { ascending: true }) // estratégia de público por UF (ver o caminho oficial abaixo)
       .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .limit(lote);
 
     if (leadsErr) throw new Error("Erro ao buscar leads: " + leadsErr.message);
@@ -763,7 +765,11 @@ async function processOfficialBatch(supabase: any, camp: any, supabaseUrl: strin
     // falhas permanentes permanecem fora dela. O filtro permite também leads
     // novos (sem erro e sem next_retry_at).
     .or(`erro_envio.is.null,next_retry_at.lte.${new Date().toISOString()}`)
+    // Onda antes da data (30/11): a estratégia de público da campanha ("fora do RS primeiro") põe a UF deixada para
+    // depois na onda 2 (trigger trg_campanha_leads_onda). O id desempata: o lote entra com o mesmo created_at.
+    .order("onda", { ascending: true })
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
   if (leadError) throw leadError;

@@ -26,7 +26,13 @@ por WhatsApp. Ele escreve o que esta campanha tem de especial. Você traduz em c
   disse nada sobre valor.
 - "instrucoes_ia": o que mais ele pediu, escrito como UMA regra curta e imperativa para a IA que conversa com o médico
   (ex.: "Diga que os plantões são só aos fins de semana."). Não repita o que já está nos campos acima. null se não há.
+- "ufs_primeiro": siglas das UFs cujos médicos devem receber a primeira mensagem ANTES dos outros (ex.: "começa por
+  SC e PR" -> ["SC","PR"]). [] se ele não pediu ordem.
+- "ufs_depois": siglas das UFs que ficam para DEPOIS de todos os outros (ex.: "chama primeiro os de fora do RS, o RS
+  só depois" ou "não chama o RS agora" -> ["RS"]). [] se ele não pediu. Ordem não exclui ninguém: se ele quer tirar
+  um estado de vez, diga em "duvida" que é só desmarcar o estado no passo do público.
 - "duvida": se o pedido for ambíguo, UMA pergunta curta para o dono; senão null.
+A ordem por UF não vai em "instrucoes_ia" (é para quem recebe primeiro, não para a conversa).
 Nunca invente fato da vaga que ele não escreveu.`;
 
 const pedidoDoDono = (texto: string, rascunho: unknown) =>

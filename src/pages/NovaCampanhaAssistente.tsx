@@ -256,6 +256,10 @@ export default function NovaCampanhaAssistente() {
                   instrucoes_especiais: especial.instrucoes_ia || "",
                   pedido_especial: especial.pedido,
                   ...(especial.ia_informa_valor !== null ? { ia_informa_valor: especial.ia_informa_valor } : {}),
+                  // Lida pelo banco na entrada de cada lead (trigger trg_campanha_leads_onda): define quem recebe antes.
+                  ...(especial.ufs_primeiro?.length || especial.ufs_depois?.length
+                    ? { estrategia_publico: { ufs_primeiro: especial.ufs_primeiro ?? [], ufs_depois: especial.ufs_depois ?? [] } }
+                    : {}),
                 }
               : {}),
           },

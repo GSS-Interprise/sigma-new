@@ -44,9 +44,21 @@ export type Particularidades = {
   ia_informa_valor: boolean | null;
   instrucoes_ia: string | null;
   duvida: string | null;
+  // Estratégia de público por UF (30/11): quem recebe o 1º contato antes. Vira briefing.estrategia_publico e, no
+  // banco, a onda de cada lead (migration 20261130120000). Vazio = sem ordem especial.
+  ufs_primeiro: string[];
+  ufs_depois: string[];
 };
 
 const txt = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+
+export const UFS = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+  "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
+// A IA às vezes devolve "rs", "Rio Grande do Sul" ou uma string solta: só fica sigla válida, sem repetir.
+const ufsValidas = (v: unknown): string[] => {
+  const lista = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,;\s]+/) : [];
+  return [...new Set(lista.map((x) => String(x).trim().toUpperCase()).filter((x) => UFS.includes(x)))];
+};
 
 export function normalizarParticularidades(raw: any): Particularidades {
   const ocultarCidade = raw?.ocultar_cidade === true;
@@ -59,6 +71,9 @@ export function normalizarParticularidades(raw: any): Particularidades {
     ia_informa_valor: typeof raw?.ia_informa_valor === "boolean" ? raw.ia_informa_valor : null,
     instrucoes_ia: txt(raw?.instrucoes_ia, 600),
     duvida: txt(raw?.duvida, 200),
+    // A mesma UF nas duas listas é contradição: fica só em "depois" (o dono deixar uma UF por último é o pedido comum).
+    ufs_primeiro: ufsValidas(raw?.ufs_primeiro).filter((u) => !ufsValidas(raw?.ufs_depois).includes(u)),
+    ufs_depois: ufsValidas(raw?.ufs_depois),
   };
 }
 

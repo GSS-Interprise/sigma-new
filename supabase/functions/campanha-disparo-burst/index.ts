@@ -216,7 +216,10 @@ Deno.serve(async (req) => {
       .eq("status", "frio")
       .in("envio_status", ["not_sent", "retry_wait"])
       .or(`erro_envio.is.null,next_retry_at.lte.${new Date().toISOString()}`)
+      // Mesma fila do campanha-disparo-processor: onda da estratégia de público por UF, depois data e id.
+      .order("onda", { ascending: true })
       .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .limit(remainingTarget);
     if (leadsError) throw leadsError;
 
