@@ -295,8 +295,8 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const qc = useQueryClient();
   const msgs = useMensagens(conversa.id);
   const mensagens = useMemo(() => (msgs.data?.pages || []).flat().slice().reverse(), [msgs.data]);
-  // Nome de quem mandou pelo Claude (01/12): só as mensagens com origem claude_mcp, uma consulta por conversa.
-  const idsClaude = useMemo(() => [...new Set(mensagens.filter((m) => m.origem === "claude_mcp" && m.sent_by_user_id).map((m) => m.sent_by_user_id as string))].sort(), [mensagens]);
+  // Nome de quem mandou cada mensagem nossa (Heron, 01/12: "quem está falando com ele?"), uma consulta por conversa.
+  const idsClaude = useMemo(() => [...new Set(mensagens.filter((m) => m.from_me && m.sent_by_user_id).map((m) => m.sent_by_user_id as string))].sort(), [mensagens]);
   const { data: autores } = useQuery({
     queryKey: ["conversas-autores-claude", idsClaude],
     enabled: idsClaude.length > 0,
@@ -576,9 +576,15 @@ function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<str
           </p>
         )}
         {legenda && <p className="whitespace-pre-wrap break-words">{legenda}</p>}
-        {m.origem === "claude_mcp" && (
+        {m.origem === "claude_mcp" ? (
           <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#667781] dark:text-[#8696a0]">
             <Sparkles className="h-3 w-3" /> Enviada pelo Claude de {(m.sent_by_user_id && autores?.get(m.sent_by_user_id)?.split(" ")[0]) || "alguém da equipe"}
+          </p>
+        ) : m.from_me && (
+          // Quem escreveu: a pessoa no Sigma, alguém no celular do número ou a IA/campanha (sem autor).
+          <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">
+            {m.sent_by_user_id ? `Enviada por ${autores?.get(m.sent_by_user_id)?.split(" ")[0] || "alguém da equipe"}`
+              : m.origem === "celular" ? "Enviada pelo celular do número" : "IA ou campanha"}
           </p>
         )}
         {!conteudo && !legenda && <i className="text-muted-foreground">Mensagem sem texto ({m.message_type || "desconhecida"})</i>}

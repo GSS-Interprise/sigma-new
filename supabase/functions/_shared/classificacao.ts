@@ -18,6 +18,9 @@ Leia a conversa e devolva SÓ um JSON com estes campos:
   "fora_do_perfil" (aposentado, não atua mais, outra área),
   "desconfianca" (quer saber quem é ou de onde veio o contato).
   Vale a posição final do médico na conversa.
+  "interessado" é só quem quer avançar NESTA vaga (pediu detalhes, valor, datas, aceitou ligação ou vídeo). Recusa
+  educada NÃO é interesse: "gostaria de conhecer só para passear", "já trabalho em outro grupo, mas é bom conhecer
+  opções", "obrigado pelo convite, mas estou bem", "plantão não quero" são "objecao" (com o motivo) ou "sem_interesse".
 - "objecao": só se resultado = "objecao", um de "distancia" (mora longe, não muda de cidade), "agenda" (sem horário),
   "valor" (valor baixo), "modelo_trabalho" (vínculo, PJ, noturno, fim de semana, carga), "so_remoto" (só telemedicina),
   "estrutura" (estrutura ou volume do hospital), "outro". Senão null.

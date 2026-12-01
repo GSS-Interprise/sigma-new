@@ -103,7 +103,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!localStorage.getItem(SESSION_START_KEY)) {
           localStorage.setItem(SESSION_START_KEY, Date.now().toString());
         }
-        checkSessionExpiry();
+        // limite de 13 h só para quem não é da diretoria (ver sessaoLonga abaixo)
+        supabase.from("user_roles").select("role").eq("user_id", session.user.id).eq("role", "diretoria").limit(1)
+          .then(({ data, error }) => { if (error || !(data?.length)) checkSessionExpiry(); });
         checkUserStatus(session.user.id);
       }
     });
@@ -144,9 +146,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Sócios (papel diretoria) não caem por inatividade nem pelo limite de 13 h: deixam o Sigma aberto no PC da empresa
+  // e no fim de semana acompanham de longe (reunião com Heron e Ramone, 01/12/2026). Os demais seguem com 1 h / 13 h.
+  // null = ainda não sabe: nenhum timer começa até saber, para não derrubar um sócio no carregamento.
+  const [sessaoLonga, setSessaoLonga] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!user) { setSessaoLonga(null); return; }
+    let vivo = true;
+    supabase.from("user_roles").select("role").eq("user_id", user.id).eq("role", "diretoria").limit(1)
+      .then(({ data, error }) => {
+        if (!vivo) return;
+        const longa = !error && (data?.length ?? 0) > 0;
+        setSessaoLonga(longa);
+        if (longa && sessionTimer.current) clearTimeout(sessionTimer.current);
+      });
+    return () => { vivo = false; };
+  }, [user]);
+
   // Gerenciamento de inatividade
   useEffect(() => {
-    if (!user) return;
+    if (!user || sessaoLonga !== false) return;
 
     const resetTimer = () => {
       if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
@@ -183,7 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         document.removeEventListener(event, resetTimer);
       });
     };
-  }, [user]);
+  }, [user, sessaoLonga]);
 
   const signIn = async (email: string, password: string) => {
     try {

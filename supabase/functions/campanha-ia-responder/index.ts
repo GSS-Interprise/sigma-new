@@ -1176,6 +1176,17 @@ function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// Telefone de quem assume a conversa, como o médico lê: "(47) 99758-3119". Número mal digitado na campanha (01/12:
+// "479758-3119", "+55 47 9975831119") vira null, e a IA diz que a pessoa chama em vez de inventar "(00) 00000-0000",
+// que foi o que ela mandou ao Dr. Gustavo em 18/11.
+export function telefoneHandoff(bruto: unknown): string | null {
+  let d = String(bruto ?? "").replace(/\D/g, "");
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 10 && /[6-9]/.test(d[2])) d = d.slice(0, 2) + "9" + d.slice(2);
+  if (d.length !== 11 || d[2] !== "9" || /^0/.test(d)) return null;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
 const OPERATIONAL_TAGS = {
   aiAnswered: "IA respondeu",
   incoming: "Resposta recebida",
@@ -1648,6 +1659,11 @@ COMO fazer handoff (quando disparar):
     "Ela vai te passar todos os detalhes sobre valores e escala."
   }"
 - Após confirmar: "Ótimo, vou passar pra ${handoffNome}. Te chamam em breve."
+- Se o médico pedir o telefone de ${handoffNome}: ${
+    telefoneHandoff(b.handoff_telefone)
+      ? `passe exatamente ${telefoneHandoff(b.handoff_telefone)}.`
+      : `diga que ${handoffNome} chama ele em breve por aqui mesmo.`
+  } NUNCA escreva um telefone que não esteja nesta instrução, nem com zeros ou X no lugar dos números.
 
 REGRAS DE REPETIÇÃO:
 - Se médico não respondeu sobre handoff, não repita na msg seguinte.

@@ -180,7 +180,7 @@ Deno.serve(async (req) => {
   const ultimaDoContato = [...msgs].reverse().find((m) => !m.from_me)?.sent_at || null;
   const aberta = janelaAberta(conv.service_window_expires_at, ultimaDoContato);
   if (aberta && !msgs.length) return json({ error: "A conversa ainda não tem mensagens para a IA ler." }, 422);
-  if (automatico && !aberta) return json({ fora_janela: true, pulado: true });
+  // Automático fora da janela só segue se o número tiver o modelo de retomada aprovado (decidido mais abaixo).
 
   // Contexto: cadastro do contato, campanha mais recente dele (briefing sem o que é sigiloso) e quem vai enviar.
   let contato: Contexto["contato"] = null;
@@ -222,14 +222,16 @@ Deno.serve(async (req) => {
 
     // Janela fechada: a Meta só aceita modelo aprovado. Mesma lista que a tela mostra (RPC conversa_modelos), chamada
     // com o JWT da pessoa porque a RPC exige auth.uid().
-    const usr = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: `Bearer ${jwt}` } }, auth: { persistSession: false } });
+    const usr = automatico ? svc : createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: `Bearer ${jwt}` } }, auth: { persistSession: false } });
     const { data: lista, error: erroLista } = await usr.rpc("conversa_modelos", { p_conversation_id: conversaId });
     if (erroLista) throw new Error(erroLista.message);
     const modelos = (lista || []) as ModeloAprovado[];
-    if (!modelos.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
+    if (!modelos.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null, ...(automatico ? { pulado: true } : {}) });
     // Retomada (01/12): com o modelo gss_retomada_* aprovado, a IA escreve a resposta de verdade e ela vai no {{2}}.
     // contato com cadastro de médico (lead) recebe o texto com "Dr(a)."; sem cadastro, o genérico
     const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos, !!conv.lead_id) : null;
+    // O cron só sugere fora da janela quando há retomada: o modelo de vaga não responde o que o médico disse.
+    if (automatico && !retomada) return json({ fora_janela: true, pulado: true });
     if (retomada) {
       const p = promptRetomada(ctx, conversa, retomada);
       const g = await gerar(svc, p.sistema, p.pedido, false);

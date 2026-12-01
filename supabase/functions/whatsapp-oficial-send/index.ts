@@ -741,7 +741,7 @@ serve(async (req) => {
         template.body || `[Template: ${template.friendly_name}]`,
       )
       : body);
-    const { error: messageError } = await admin.from("sigzap_messages").insert({
+    const linhaEnvio = {
       conversation_id: conversation.id,
       campanha_lead_id: campaignLeadId || null,
       wa_message_id: providerMessage.sid || providerMessage.id,
@@ -754,7 +754,23 @@ serve(async (req) => {
       message_status: providerMessage.status || "queued",
       raw_payload: origemEnvio ? { ...providerMessage, origem: origemEnvio, mcp_envio_id: mcpEnvioId } : providerMessage,
       sent_at: now,
-    });
+    };
+    // O eco do WhatsApp (wamid) às vezes chega antes desta gravação; sem isto a conversa mostrava a mensagem duas
+    // vezes (01/12, "a IA mandou em dobro"). Achou o eco: a linha dele vira a do envio, com o id da Chakra, que é por
+    // onde chegam os status.
+    const { data: eco } = await admin.from("sigzap_messages").select("id, raw_payload, message_status")
+      .eq("conversation_id", conversation.id).eq("from_me", true).eq("message_text", visibleBody)
+      .like("wa_message_id", "wamid%")
+      .gte("sent_at", new Date(Date.parse(now) - 120_000).toISOString())
+      .limit(1).maybeSingle();
+    const { error: messageError } = eco
+      ? await admin.from("sigzap_messages").update({
+        ...linhaEnvio,
+        message_status: eco.message_status || linhaEnvio.message_status,
+        raw_payload: { ...(linhaEnvio.raw_payload as Record<string, unknown>), eco: eco.raw_payload },
+        sent_at: undefined,
+      }).eq("id", eco.id)
+      : await admin.from("sigzap_messages").insert(linhaEnvio);
     if (messageError) throw messageError;
 
     if (campaignLeadId) {

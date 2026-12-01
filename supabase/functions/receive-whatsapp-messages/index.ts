@@ -1377,6 +1377,30 @@ serve(async (req) => {
       }
     }
 
+    // 4b. Eco da Chakra do que o próprio Sigma enviou (origem "api"): chega com o wamid, e a linha do envio foi gravada
+    // com o id da Chakra, então a checagem acima não acha. Era a "mensagem em dobro" que o Heron viu (01/12: 579 em
+    // 30 dias). Mesma conversa, mesmo texto, até 2 minutos: não grava de novo; a linha do envio já tem o status.
+    if (provider === "chakra" && fromMe && String((payload as { origem?: string }).origem || "") === "api" && messageContent.text) {
+      const t = new Date(sentAt).getTime();
+      const { data: gemea } = await supabase
+        .from("sigzap_messages")
+        .select("id")
+        .eq("conversation_id", conversation.id)
+        .eq("from_me", true)
+        .eq("message_text", messageContent.text)
+        .not("wa_message_id", "like", "wamid%")
+        .gte("sent_at", new Date(t - 120_000).toISOString())
+        .lte("sent_at", new Date(t + 120_000).toISOString())
+        .limit(1)
+        .maybeSingle();
+      if (gemea) {
+        return new Response(
+          JSON.stringify({ success: true, message: "Eco da mensagem enviada pelo Sigma", data: { conversationId: conversation.id, messageId: gemea.id } }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+    }
+
     // 5. Se tiver mídia, baixar e salvar no storage
     let storedMediaUrl: string | null = null;
     const serverUrl = (payload as any).server_url;
