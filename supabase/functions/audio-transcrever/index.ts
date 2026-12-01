@@ -1,0 +1,37 @@
+// Fila de transcrição dos áudios dos médicos (01/12/2026). Cron de 2 min (20261201220000): pega até 10 áudios dos últimos
+// 7 dias sem transcrição (audios_para_transcrever) e grava o texto em sigzap_messages.transcricao.
+// Também aceita { message_id } para transcrever um áudio na hora.
+// deno-lint-ignore-file no-explicit-any
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { transcreverAudio, transcreverEGravar } from "../_shared/transcrever_audio.ts";
+
+const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
+
+Deno.serve(async (req) => {
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const chave = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const svc = createClient(url, chave);
+  if (jwt !== chave) {
+    const { error } = await createClient(url, jwt, { auth: { persistSession: false } }).from("integracao_segredos").select("nome").limit(1);
+    if (error) return json({ ok: false, error: "só a rotina chama esta função" }, 401);
+  }
+  const body = await req.json().catch(() => ({}));
+  let fila: any[] = [];
+  if (body.message_id) {
+    const { data } = await svc.from("sigzap_messages").select("id, media_url, media_mime_type")
+      .eq("id", body.message_id).eq("message_type", "audio").not("media_url", "is", null).maybeSingle();
+    fila = data ? [data] : [];
+  } else {
+    const { data, error } = await svc.rpc("audios_para_transcrever", { p_limite: 10 });
+    if (error) return json({ ok: false, error: error.message }, 500);
+    fila = data ?? [];
+  }
+  // diagnóstico: { message_id, testar: true } transcreve sem gravar e devolve o erro, se houver
+  if (body.testar && fila[0]) {
+    try { return json({ ok: true, texto: await transcreverAudio(fila[0].media_url, fila[0].media_mime_type) }); }
+    catch (e) { return json({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
+  }
+  const feitas = await Promise.all(fila.map(async (m) => ({ id: m.id, ok: !!(await transcreverEGravar(svc, m)) })));
+  return json({ ok: true, feitas });
+});

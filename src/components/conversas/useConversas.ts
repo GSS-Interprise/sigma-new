@@ -41,6 +41,8 @@ export type Mensagem = {
   media_mime_type: string | null;
   media_filename: string | null;
   media_caption: string | null;
+  /** áudio do médico transcrito pela IA (edge audio-transcrever, 01/12/2026) */
+  transcricao?: string | null;
   quoted_message_text: string | null;
   provider_error_message: string | null;
   sent_at: string;
@@ -54,7 +56,7 @@ export type ModeloConversa = {
   category: string | null;
 };
 
-export type FiltroConversa = "precisa_resposta" | "nao_lidas" | "todas" | "minhas" | "sem_dono";
+export type FiltroConversa = "precisa_resposta" | "sem_resposta" | "nao_lidas" | "todas" | "minhas" | "sem_dono";
 
 const PAGINA = 60;
 const rpc = (nome: string, args?: Record<string, unknown>) => (supabase as any).rpc(nome, args);
@@ -94,8 +96,11 @@ export function useListaConversas(instanceIds: string[], filtro: FiltroConversa,
       const colunas = "id, instance_id, lead_id, last_message_text, last_message_at, unread_count, assigned_user_id, service_window_expires_at, contact:sigzap_contacts(contact_name, contact_phone, profile_picture_url), lead:leads(nome)";
       // "Precisa de resposta": última mensagem do médico, sem descadastro, resposta automática nem recusa
       // (regras na RPC, supabase/migrations/20261112110000_conversas_precisa_resposta.sql).
-      if (filtro === "precisa_resposta") {
-        const { data, error } = await rpc("conversas_precisa_resposta", { p_instance_ids: instanceIds, p_contact_ids: contatoIds })
+      // "Sem resposta" (Heron, 01/12): o médico escreveu e ninguém nunca respondeu depois da primeira mensagem dele
+      // (supabase/migrations/20261201220000_conversas_sem_resposta_transcricao.sql).
+      if (filtro === "precisa_resposta" || filtro === "sem_resposta") {
+        const funcao = filtro === "sem_resposta" ? "conversas_sem_resposta" : "conversas_precisa_resposta";
+        const { data, error } = await rpc(funcao, { p_instance_ids: instanceIds, p_contact_ids: contatoIds })
           .select(colunas)
           .range(Number(pageParam), Number(pageParam) + PAGINA - 1);
         if (error) throw error;
@@ -128,7 +133,7 @@ export function useMensagens(conversaId: string | null) {
     queryFn: async ({ pageParam }) => {
       let q = supabase
         .from("sigzap_messages")
-        .select("id, from_me, message_text, message_type, message_status, media_url, media_mime_type, media_filename, media_caption, quoted_message_text, provider_error_message, sent_at, sent_by_user_id, origem:raw_payload->>origem")
+        .select("id, from_me, message_text, message_type, message_status, media_url, media_mime_type, media_filename, media_caption, transcricao, quoted_message_text, provider_error_message, sent_at, sent_by_user_id, origem:raw_payload->>origem")
         .eq("conversation_id", conversaId as string)
         .order("sent_at", { ascending: false })
         .limit(PAGINA);
@@ -176,7 +181,7 @@ export function useUsosSugestao() {
 export type SugestaoResposta = {
   texto?: string;
   fora_janela?: boolean;
-  modelo_sugerido?: { template_id: string; friendly_name: string; motivo: string | null } | null;
+  modelo_sugerido?: { template_id: string; friendly_name: string; motivo: string | null; valores?: Record<string, string> } | null;
   motor?: "claude" | "gemini" | null;
   sugestao_id: string | null;
 };

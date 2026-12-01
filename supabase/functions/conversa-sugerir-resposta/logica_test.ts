@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  escolhaDoModelo, janelaAberta, lerUsosLiberados, limparSugestao, oportunidadeDoBriefing, promptModelo, promptTexto,
+  escolhaDoModelo, janelaAberta, lerUsosLiberados, limparSugestao, modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel,
   transcricao, usoDoNumero,
 } from "./logica.ts";
 
@@ -44,6 +44,15 @@ Deno.test("transcrição: ordem dada, quem falou, hora de Brasília e mídia com
   assertEquals(linhas[0], "[24/11 09:00] GSS: Posso enviar os detalhes?");
   assertEquals(linhas[1], "[24/11 09:05] Contato: [áudio]");
   assertEquals(linhas[2], "[24/11 09:06] Contato: [imagem] meu CRM");
+});
+
+Deno.test("transcrição: áudio transcrito entra com o texto falado; [sem fala] fica só o marcador", () => {
+  const t = transcricao([
+    { from_me: false, message_text: "[audio]", message_type: "audio", media_caption: null, transcricao: "Pode mandar os detalhes", sent_at: "2026-11-24T12:05:00Z" },
+    { from_me: false, message_text: null, message_type: "audio", media_caption: null, transcricao: "[sem fala]", sent_at: "2026-11-24T12:06:00Z" },
+  ]).split("\n");
+  assertEquals(t[0], "[24/11 09:05] Contato: [áudio] (transcrição) Pode mandar os detalhes");
+  assertEquals(t[1], "[24/11 09:06] Contato: [áudio]");
 });
 
 Deno.test("prompt de texto: leva contato, campanha, regras de sigilo e a conversa; proíbe inventar", () => {
@@ -93,6 +102,10 @@ Deno.test("escolha do modelo: id válido passa; id inventado ou JSON quebrado ca
   assertEquals(escolhaDoModelo('{"template_id":"zzz"}', ms)?.modelo.template_id, "a");
   assertEquals(escolhaDoModelo("lixo", ms)?.modelo.template_id, "a");
   assertEquals(escolhaDoModelo("{}", []), null);
+  // campos do modelo (01/12): só as posições do texto, sem quebra de linha; session_id do Hermes não atrapalha
+  const comCampos = [{ template_id: "v", friendly_name: "Vaga", body: "Olá, Dr(a). {{1}}! Vaga de {{2}} em {{3}}." }];
+  const e = escolhaDoModelo('{"template_id":"v","valores":{"1":"Marcelo","2":"Anestesiologia\\n","3":"Joinville - SC","9":"x"}}\nsession_id: 1_2_3', comCampos);
+  assertEquals(e?.valores, { "1": "Marcelo", "2": "Anestesiologia", "3": "Joinville - SC" });
 });
 
 Deno.test("oportunidade: valor só quando a campanha libera a IA a informar", () => {
@@ -102,4 +115,21 @@ Deno.test("oportunidade: valor só quando a campanha libera a IA a informar", ()
   assertEquals(sem.includes("1500"), false);
   assertStringIncludes(sem, "vai confirmar");
   assertEquals(oportunidadeDoBriefing(null), []);
+});
+
+Deno.test("limparSugestao: tira o session_id que o Hermes põe no fim", () => {
+  assertEquals(limparSugestao("Ótimo, obrigado!\n\nsession_id: 20261201_142019_a39a6e"), "Ótimo, obrigado!");
+});
+
+Deno.test("retomada: acha o modelo gss_retomada_* com {{2}} e deixa o texto numa linha só", () => {
+  const ms = [
+    { template_id: "a", friendly_name: "gss_vaga_perfil_20261112", body: "Olá {{1}}, vaga de {{2}}" },
+    { template_id: "b", friendly_name: "gss_retomada_resposta_v1", body: "Olá, Dr(a). {{1}}! Aqui é a equipe da GSS Saúde: {{2}} Pode responder aqui." },
+  ];
+  assertEquals(modeloDeRetomada(ms)?.template_id, "b");
+  assertEquals(modeloDeRetomada([ms[0]]), null);
+  assertEquals(textoParaVariavel("Desculpe a demora!\n\nA vaga é    de TC."), "Desculpe a demora! A vaga é de TC.");
+  const longo = textoParaVariavel("Frase um bem comprida. ".repeat(60), 300);
+  assert(longo.length <= 300 && longo.endsWith("."));
+  assertStringIncludes(promptRetomada({ uso: "prospeccao", remetente: null, contato: null, campanha: null }, "x", ms[1]).pedido, "não cumprimente");
 });

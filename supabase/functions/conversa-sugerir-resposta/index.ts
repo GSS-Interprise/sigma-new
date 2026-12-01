@@ -14,9 +14,10 @@
 // Medição: cada sugestão vira linha em conversa_sugestoes; a tela marca o envio (texto enviado, se saiu sem edição).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { briefingPublico, regrasDaCampanha } from "../_shared/sigilo.ts";
+import { transcreverEGravar } from "../_shared/transcrever_audio.ts";
 import {
   type Contexto, escolhaDoModelo, janelaAberta, lerUsosLiberados, limparSugestao, type MensagemConversa, type ModeloAprovado,
-  oportunidadeDoBriefing, promptModelo, promptTexto, transcricao, usoDoNumero,
+  modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel, transcricao, usoDoNumero,
 } from "./logica.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
@@ -170,9 +171,12 @@ Deno.serve(async (req) => {
 
   // Últimas 30 mensagens (desc no banco, cronológica no prompt). Desempate por id para a ordem não variar.
   const { data: ultimas } = await svc.from("sigzap_messages")
-    .select("from_me, message_text, message_type, media_caption, sent_at")
+    .select("id, from_me, message_text, message_type, media_caption, media_url, media_mime_type, transcricao, sent_at")
     .eq("conversation_id", conversaId).order("sent_at", { ascending: false }).order("id", { ascending: false }).limit(ULTIMAS);
-  const msgs = ((ultimas || []) as MensagemConversa[]).slice().reverse();
+  const msgs = ((ultimas || []) as (MensagemConversa & { id: string; media_url: string | null; media_mime_type: string | null })[]).slice().reverse();
+  // Áudio do médico ainda sem transcrição (a fila do cron roda a cada 2 min): transcreve agora, para a IA não sugerir às cegas.
+  await Promise.all(msgs.filter((m) => !m.from_me && m.message_type === "audio" && m.media_url && !m.transcricao).slice(-3)
+    .map(async (m) => { m.transcricao = await transcreverEGravar(svc, { id: m.id, media_url: m.media_url!, media_mime_type: m.media_mime_type }); }));
   const ultimaDoContato = [...msgs].reverse().find((m) => !m.from_me)?.sent_at || null;
   const aberta = janelaAberta(conv.service_window_expires_at, ultimaDoContato);
   if (aberta && !msgs.length) return json({ error: "A conversa ainda não tem mensagens para a IA ler." }, 422);
@@ -223,10 +227,31 @@ Deno.serve(async (req) => {
     if (erroLista) throw new Error(erroLista.message);
     const modelos = (lista || []) as ModeloAprovado[];
     if (!modelos.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
-    let escolha = { modelo: modelos[0], motivo: null as string | null };
+    // Retomada (01/12): com o modelo gss_retomada_* aprovado, a IA escreve a resposta de verdade e ela vai no {{2}}.
+    const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos) : null;
+    if (retomada) {
+      const p = promptRetomada(ctx, conversa, retomada);
+      const g = await gerar(svc, p.sistema, p.pedido, false);
+      const texto = textoParaVariavel(limparSugestao(g.texto));
+      if (texto) {
+        const valores = { "1": ctx.contato?.nome?.split(" ")[0] || "", "2": texto };
+        const corpo = retomada.body.replace(/\{\{(\d+)\}\}/g, (_x, n) => (valores as Record<string, string>)[n] ?? "");
+        const { data: s } = await svc.from("conversa_sugestoes")
+          .insert({ conversation_id: conversaId, user_id: userId, tipo: "modelo", texto_sugerido: corpo, template_id: retomada.template_id, modelo_ia: g.modelo, motor: g.motor, automatica: automatico })
+          .select("id").single();
+        return json({
+          fora_janela: true,
+          motor: g.motor,
+          modelo_sugerido: { template_id: retomada.template_id, friendly_name: retomada.friendly_name, motivo: "Resposta da IA dentro do modelo de retomada.", valores },
+          sugestao_id: s?.id ?? null,
+        });
+      }
+    }
+    let escolha = { modelo: modelos[0], motivo: null as string | null, valores: {} as Record<string, string> };
     let modeloIa: string | null = null;
-    let motor: "claude" | "gemini" | null = null; // um modelo só: escolha direta, sem IA
-    if (modelos.length > 1) {
+    let motor: "claude" | "gemini" | null = null; // um modelo só e sem campo além do nome: escolha direta, sem IA
+    // Heron (01/12): "a pessoa só manda enviar" — a IA também preenche os campos do modelo (especialidade, cidade...).
+    if (modelos.length > 1 || /\{\{[2-9]\}\}/.test(modelos[0].body)) {
       const p = promptModelo(ctx, conversa, modelos);
       const g = await gerar(svc, p.sistema, p.pedido, true);
       modeloIa = g.modelo;
@@ -239,7 +264,7 @@ Deno.serve(async (req) => {
     return json({
       fora_janela: true,
       motor,
-      modelo_sugerido: { template_id: escolha.modelo.template_id, friendly_name: escolha.modelo.friendly_name, motivo: escolha.motivo },
+      modelo_sugerido: { template_id: escolha.modelo.template_id, friendly_name: escolha.modelo.friendly_name, motivo: escolha.motivo, valores: escolha.valores },
       sugestao_id: s?.id ?? null,
     });
   } catch (e) {

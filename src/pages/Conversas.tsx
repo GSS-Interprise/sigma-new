@@ -30,11 +30,21 @@ import {
 
 const FILTROS: { valor: FiltroConversa; rotulo: string }[] = [
   { valor: "precisa_resposta", rotulo: "Precisa de resposta" },
+  // Heron (01/12): médico que respondeu e nunca teve retorno, como a Ana Paula (18 dias sem resposta ao "pode mandar").
+  { valor: "sem_resposta", rotulo: "Sem resposta" },
   { valor: "nao_lidas", rotulo: "Não lidas" },
   { valor: "todas", rotulo: "Todas" },
   { valor: "minhas", rotulo: "Minhas" },
   { valor: "sem_dono", rotulo: "Sem dono" },
 ];
+
+type GrupoNumeros = "prospeccao" | "outros";
+const GRUPOS: { valor: GrupoNumeros; rotulo: string }[] = [
+  { valor: "prospeccao", rotulo: "Prospecção" },
+  { valor: "outros", rotulo: "Outros números" },
+];
+// conversas_numeros já devolve uso "prospeccao" para número sem tipo e para a Zenvia
+const grupoDoNumero = (n: NumeroConversa): GrupoNumeros => ((n.uso || "prospeccao") === "prospeccao" ? "prospeccao" : "outros");
 
 const fone = (v: string | null | undefined) => {
   const d = String(v || "").replace(/\D/g, "").replace(/^55/, "");
@@ -82,11 +92,19 @@ export default function Conversas() {
     return () => clearTimeout(t);
   }, [busca]);
 
-  const { data: numeros = [], isLoading: carregandoNumeros } = useNumerosConversa();
+  const { data: todosNumeros = [], isLoading: carregandoNumeros } = useNumerosConversa();
+  // Vinicius (01/12): prospecção numa aba e os outros números (financeiro, radiologia, ambulatório) em outra, para ver
+  // como a equipe conversa com os médicos e quem está sem resposta sem misturar com o resto.
+  const [grupo, setGrupo] = useState<GrupoNumeros>("prospeccao");
+  const numeros = useMemo(() => todosNumeros.filter((n) => grupoDoNumero(n) === grupo), [todosNumeros, grupo]);
+  const totais = useMemo(() => ({
+    prospeccao: todosNumeros.filter((n) => grupoDoNumero(n) === "prospeccao").reduce((s, n) => s + Number(n.nao_lidas || 0), 0),
+    outros: todosNumeros.filter((n) => grupoDoNumero(n) === "outros").reduce((s, n) => s + Number(n.nao_lidas || 0), 0),
+  }), [todosNumeros]);
   const instanceIds = useMemo(() => (numeroSel ? [numeroSel] : numeros.map((n) => n.instance_id)), [numeroSel, numeros]);
   const lista = useListaConversas(instanceIds, filtro, buscaAplicada, user?.id || null);
   const conversas = useMemo(() => (lista.data?.pages || []).flat(), [lista.data]);
-  const numeroPorInstancia = useMemo(() => new Map(numeros.map((n) => [n.instance_id, n])), [numeros]);
+  const numeroPorInstancia = useMemo(() => new Map(todosNumeros.map((n) => [n.instance_id, n])), [todosNumeros]);
   // Conversa aberta por link pode não estar na página carregada da lista: busca a linha dela.
   const naLista = conversas.find((c) => c.id === conversaId);
   const { data: avulsa } = useQuery({
@@ -100,6 +118,11 @@ export default function Conversas() {
     },
   });
   const conversa = naLista || (avulsa?.id === conversaId ? avulsa : null);
+  // Conversa aberta por link (Painel, Claude) de um número do outro grupo: a aba acompanha a conversa.
+  const numeroDaAvulsa = avulsa ? numeroPorInstancia.get(avulsa.instance_id) : undefined;
+  useEffect(() => {
+    if (numeroDaAvulsa && !numeroSel) setGrupo(grupoDoNumero(numeroDaAvulsa));
+  }, [numeroDaAvulsa, numeroSel]);
   useTempoRealConversas(conversaId);
 
   const abrir = async (c: ConversaItem) => {
@@ -118,6 +141,17 @@ export default function Conversas() {
       headerActions={<div><h1 className="text-2xl font-bold">Conversas</h1><p className="text-sm text-muted-foreground">Todos os números oficiais da GSS</p></div>}
     >
       <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-1 px-4 pt-2.5" role="tablist" aria-label="Tipo de número">
+          {GRUPOS.map((g) => (
+            <button key={g.valor} type="button" role="tab" aria-selected={grupo === g.valor}
+              onClick={() => { setGrupo(g.valor); setNumeroSel(null); setConversaId(null); }}
+              className={cn("flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                grupo === g.valor ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}>
+              {g.rotulo}
+              {totais[g.valor] > 0 && <span className={cn(BADGE, grupo === g.valor && "bg-white/25")}>{totais[g.valor] > 999 ? "999+" : totais[g.valor]}</span>}
+            </button>
+          ))}
+        </div>
         <BarraNumeros numeros={numeros} carregando={carregandoNumeros} selecionado={numeroSel} total={totalNaoLidas}
           onSelecionar={(id) => { setNumeroSel(id); setConversaId(null); }} />
         <div className="grid min-h-0 flex-1 grid-cols-[320px_minmax(0,1fr)] border-t xl:grid-cols-[380px_minmax(0,1fr)]">
@@ -142,7 +176,7 @@ export default function Conversas() {
                 <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando conversas…</div>
               ) : conversas.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
-                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
                 </p>
               ) : (
                 <ul>
@@ -278,7 +312,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   // Sugestão que está na caixa: no envio, a medição compara o texto enviado com o sugerido (conversa_sugestoes).
   // rascunhoIa: o texto é o rascunho da IA da campanha (modo rascunho); enviá-lo não tira a IA da conversa
   const [sugestao, setSugestao] = useState<{ id: string | null; texto: string; rascunhoIa?: boolean } | null>(null);
-  const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null } | null>(null);
+  const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null; valores?: Record<string, string> } | null>(null);
   const [modeloAberto, setModeloAberto] = useState(false);
   // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
   useEffect(() => {
@@ -307,6 +341,32 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const { data: modelos = [] } = useModelosConversa(conversa.id, !janelaAberta && !ehZenvia);
 
   const ultimoId = mensagens[mensagens.length - 1]?.id;
+  // Heron (01/12): "a IA já sugere a resposta, a pessoa só manda enviar". Ao abrir uma conversa em que o médico
+  // espera, a caixa já vem com a sugestão: a pendente (do cron ou do rascunho da IA) ou uma nova, pedida uma vez.
+  const autoSugestao = useRef(false);
+  const ultimaMsg = mensagens[mensagens.length - 1];
+  useEffect(() => {
+    if (autoSugestao.current || sugestaoInicial || msgs.isLoading || !ultimaMsg || ultimaMsg.from_me || ehZenvia || !sugestaoLiberada) return;
+    if (!janelaAberta && modelos.length === 0) return;
+    autoSugestao.current = true;
+    let vivo = true;
+    (async () => {
+      if (janelaAberta) {
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo")
+          .eq("conversation_id", conversa.id).is("sent_at", null).in("tipo", ["texto", "ia_campanha"])
+          .gt("created_at", ultimaMsg.sent_at).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (!vivo) return;
+        if (data?.texto_sugerido) {
+          setTexto((atual) => atual || data.texto_sugerido);
+          setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha" });
+          return;
+        }
+      }
+      if (vivo) sugerir.mutate();
+    })();
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversa.id, ultimaMsg?.id, msgs.isLoading, janelaAberta, modelos.length, sugestaoLiberada, ehZenvia]);
   useEffect(() => {
     fimRef.current?.scrollIntoView({ block: "end" });
   }, [ultimoId]);
@@ -345,7 +405,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     onSuccess: (r) => {
       if (r.fora_janela) {
         if (!r.modelo_sugerido) { toast.info("Este número não tem modelo aprovado para retomar a conversa."); return; }
-        setModeloSugerido({ id: r.sugestao_id, template_id: r.modelo_sugerido.template_id, motivo: r.modelo_sugerido.motivo });
+        setModeloSugerido({ id: r.sugestao_id, template_id: r.modelo_sugerido.template_id, motivo: r.modelo_sugerido.motivo, valores: r.modelo_sugerido.valores });
         setModeloAberto(true);
         return;
       }
@@ -510,6 +570,11 @@ function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<str
           <div className="mb-1 rounded border-l-4 border-[#06cf9c] bg-black/5 px-2 py-1 text-xs opacity-80">{m.quoted_message_text}</div>
         )}
         {conteudo}
+        {m.message_type === "audio" && m.transcricao && m.transcricao !== "[sem fala]" && (
+          <p className="mt-1 whitespace-pre-wrap break-words border-l-2 border-[#06cf9c] pl-2 text-[13px] italic text-[#54656f] dark:text-[#aebac1]">
+            <span className="not-italic font-medium">Transcrição: </span>{m.transcricao}
+          </p>
+        )}
         {legenda && <p className="whitespace-pre-wrap break-words">{legenda}</p>}
         {m.origem === "claude_mcp" && (
           <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#667781] dark:text-[#8696a0]">
@@ -532,7 +597,7 @@ function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<str
 
 function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, sugerido, onEnviar }: {
   modelos: ModeloConversa[]; nome: string; enviando: boolean; aberto: boolean; onAberto: (v: boolean) => void;
-  sugerido: { template_id: string; motivo: string | null } | null;
+  sugerido: { template_id: string; motivo: string | null; valores?: Record<string, string> } | null;
   onEnviar: (m: ModeloConversa, valores: Record<string, string>) => void;
 }) {
   const [escolhido, setEscolhido] = useState<ModeloConversa | null>(null);
@@ -540,17 +605,17 @@ function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, 
   const posicoes = Object.keys(escolhido?.variables || {}).sort((a, b) => Number(a) - Number(b));
   const primeiroNome = nome.replace(/^(dr\.?|dra\.?)\s+/i, "").split(/\s+/)[0] || "";
 
-  const escolher = (m: ModeloConversa) => {
+  const escolher = (m: ModeloConversa, daIa?: Record<string, string>) => {
     setEscolhido(m);
     const pos = Object.keys(m.variables || {}).sort((a, b) => Number(a) - Number(b));
-    setValores(Object.fromEntries(pos.map((p, i) => [p, i === 0 ? primeiroNome : ""])));
+    setValores(Object.fromEntries(pos.map((p, i) => [p, daIa?.[p] || (i === 0 ? primeiroNome : "")])));
   };
-  // Modelo sugerido pela IA chega já escolhido; a pessoa pode trocar por outro da lista.
+  // Modelo sugerido pela IA chega já escolhido e com os campos que ela preencheu (01/12); a pessoa pode trocar.
   useEffect(() => {
     const m = sugerido && modelos.find((x) => x.template_id === sugerido.template_id);
-    if (m) escolher(m);
+    if (m) escolher(m, sugerido?.valores);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sugerido?.template_id, modelos]);
+  }, [sugerido?.template_id, sugerido?.valores, modelos]);
   const previa = escolhido ? escolhido.body.replace(/\{\{(\d+)\}\}/g, (_x, p) => valores[p] || `{{${p}}}`) : "";
   const completo = posicoes.every((p) => (valores[p] || "").trim());
 
@@ -580,7 +645,12 @@ function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, 
         </div>
         {escolhido && (
           <>
-            {posicoes.map((p) => (
+            {posicoes.map((p) => (valores[p] || "").length > 50 ? (
+              // Modelo de retomada (01/12): a resposta inteira da IA vai num campo; a Meta não aceita quebra de linha nele.
+              <Textarea key={p} value={valores[p] || ""} rows={5} maxLength={700}
+                onChange={(e) => setValores({ ...valores, [p]: e.target.value.replace(/\s*\n\s*/g, " ") })}
+                className="min-h-24 resize-none text-sm" />
+            ) : (
               <Input key={p} value={valores[p] || ""} onChange={(e) => setValores({ ...valores, [p]: e.target.value })}
                 placeholder={`Campo ${p} (ex.: ${escolhido.variables?.[p] || "texto"})`} className="h-8 text-sm" />
             ))}

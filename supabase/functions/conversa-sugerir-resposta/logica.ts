@@ -36,6 +36,8 @@ export type MensagemConversa = {
   message_text: string | null;
   message_type: string | null;
   media_caption: string | null;
+  /** áudio transcrito pela edge audio-transcrever (01/12/2026) */
+  transcricao?: string | null;
   sent_at: string;
 };
 
@@ -47,11 +49,12 @@ const quando = (iso: string) =>
   new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
     .format(new Date(iso)).replace(",", "");
 
-/** Conversa em ordem cronológica, uma linha por mensagem. Mídia vira marcador: a IA não vê o conteúdo do arquivo. */
+/** Conversa em ordem cronológica, uma linha por mensagem. Mídia vira marcador; áudio transcrito entra com o texto falado. */
 export function transcricao(msgs: MensagemConversa[], maxCaracteres = 600): string {
   return msgs.map((m) => {
     const quem = m.from_me ? "GSS" : "Contato";
-    const texto = (m.message_text || m.media_caption || "").replace(/\s+/g, " ").trim().slice(0, maxCaracteres);
+    const falado = m.message_type === "audio" && m.transcricao && m.transcricao !== "[sem fala]" ? `(transcrição) ${m.transcricao}` : "";
+    const texto = (falado || m.message_text || m.media_caption || "").replace(/\s+/g, " ").trim().slice(0, maxCaracteres);
     const tipo = m.message_type && m.message_type !== "text" && m.message_type !== "conversation" ? m.message_type : null;
     const midia = tipo ? `[${ROTULO_MIDIA[tipo] || tipo}] ` : "";
     return `[${quando(m.sent_at)}] ${quem}: ${midia}${texto || (midia ? "" : "(sem texto)")}`.trimEnd();
@@ -125,8 +128,11 @@ export type ModeloAprovado = { template_id: string; friendly_name: string; body:
 
 export const INSTRUCOES_MODELO = `Você ajuda a equipe da GSS Saúde a retomar conversas de WhatsApp. A janela de 24 h da Meta fechou: só dá para
 mandar um modelo aprovado da lista. Escolha o modelo que melhor retoma ESTA conversa (o assunto, onde ela parou).
-Devolva SÓ um JSON: {"template_id": "<id exato da lista>", "motivo": "<1 frase curta, em português, dizendo por que esse>"}.
-Nunca invente id fora da lista.`;
+Devolva SÓ um JSON: {"template_id": "<id exato da lista>", "motivo": "<1 frase curta, em português, dizendo por que esse>",
+"valores": {"1": "...", "2": "..."}}.
+Em "valores", preencha cada {{n}} do texto do modelo escolhido com o que a conversa, o contato e a campanha dizem
+(primeiro nome, especialidade, cidade - UF, hospital...), curto e no tom do modelo. Sem dado para um campo, deixe "".
+Nunca invente id fora da lista nem dado que não está no contexto.`;
 
 export function promptModelo(c: Contexto, conversa: string, modelos: ModeloAprovado[]): { sistema: string; pedido: string } {
   const lista = modelos.map((m) => `- id: ${m.template_id} | nome: ${m.friendly_name} | texto: ${m.body.replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
@@ -145,6 +151,8 @@ ${conversa || "(a conversa ainda não tem mensagens)"}
 /** Limpa o que a IA devolve: aspas em volta, markdown, rótulo "Resposta:" e espaço sobrando. */
 export function limparSugestao(bruto: string, max = 1000): string {
   let t = String(bruto || "").trim();
+  // O Hermes da VPS devolve "session_id: AAAAMMDD_HHMMSS_xxxxxx" no fim da saída (01/12: estava em 24 de 25 sugestões).
+  t = t.replace(/\s*session_id\s*:\s*\S+\s*$/i, "").trim();
   t = t.replace(/^```[a-z]*\s*|\s*```$/gi, "").trim();
   t = t.replace(/^(resposta|mensagem|sugest[ãa]o)\s*:\s*/i, "").trim();
   if (/^["“].*["”]$/s.test(t)) t = t.slice(1, -1).trim();
@@ -153,16 +161,28 @@ export function limparSugestao(bruto: string, max = 1000): string {
 }
 
 /** Lê a escolha de modelo da IA e garante que o id existe na lista; senão fica o primeiro (a lista já vem ordenada). */
-export function escolhaDoModelo(bruto: string, modelos: ModeloAprovado[]): { modelo: ModeloAprovado; motivo: string | null } | null {
+export function escolhaDoModelo(bruto: string, modelos: ModeloAprovado[]):
+  { modelo: ModeloAprovado; motivo: string | null; valores: Record<string, string> } | null {
   if (!modelos.length) return null;
   let id = "", motivo: string | null = null;
+  let brutos: Record<string, unknown> = {};
   try {
-    const j = JSON.parse(String(bruto || "").replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    const limpo = limparSugestao(String(bruto || "")).replace(/^```(?:json)?\s*|\s*```$/g, "");
+    const j = JSON.parse(limpo.slice(limpo.indexOf("{"), limpo.lastIndexOf("}") + 1));
     id = String(j?.template_id || "");
     motivo = typeof j?.motivo === "string" && j.motivo.trim() ? j.motivo.trim().slice(0, 200) : null;
+    if (j?.valores && typeof j.valores === "object") brutos = j.valores;
   } catch { /* fica o primeiro */ }
   const achado = modelos.find((m) => m.template_id === id);
-  return achado ? { modelo: achado, motivo } : { modelo: modelos[0], motivo: null };
+  if (!achado) return { modelo: modelos[0], motivo: null, valores: {} };
+  // só as posições que existem no texto do modelo, como texto curto e sem quebra de linha (a Meta recusa quebra de linha em variável)
+  const posicoes = [...new Set([...achado.body.matchAll(/\{\{(\d+)\}\}/g)].map((x) => x[1]))];
+  const valores: Record<string, string> = {};
+  for (const p of posicoes) {
+    const v = String(brutos[p] ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (v) valores[p] = v;
+  }
+  return { modelo: achado, motivo, valores };
 }
 
 /** Campos da vaga que a sugestão pode usar (o briefing já passou por briefingPublico). Valor só se a campanha libera. */
@@ -181,4 +201,40 @@ export function oportunidadeDoBriefing(b: Record<string, any> | null | undefined
     linhas.push("Valor: não informado aqui (se perguntarem, diga que vai confirmar)");
   }
   return linhas;
+}
+
+// ── Retomada fora da janela (Raul, 01/12/2026) ──────────────────────────────────────────────────────────────────
+// Modelo de utilidade com a mensagem livre numa variável: "Olá, Dr(a). {{1}}! Aqui é a equipe da GSS Saúde,
+// respondendo a sua mensagem: {{2}} ...". Fora das 24 h a IA escreve a resposta como dentro da janela e ela vai no
+// {{2}}. Serve para o médico que respondeu e ficou dias sem retorno (aba "Sem resposta").
+export const PREFIXO_RETOMADA = "gss_retomada_";
+export const MAX_VARIAVEL_RETOMADA = 700;
+
+/** O modelo de retomada aprovado para este número: o de nome gss_retomada_* com {{2}} no texto (o primeiro, em ordem). */
+export function modeloDeRetomada(modelos: ModeloAprovado[]): ModeloAprovado | null {
+  return modelos.filter((m) => m.friendly_name.startsWith(PREFIXO_RETOMADA) && m.body.includes("{{2}}"))
+    .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name))[0] ?? null;
+}
+
+/** Pedido da IA para o texto que vai dentro do modelo: sem cumprimento (o modelo já cumprimenta), uma linha só. */
+export function promptRetomada(c: Contexto, conversa: string, modelo: ModeloAprovado): { sistema: string; pedido: string } {
+  const p = promptTexto(c, conversa);
+  return {
+    sistema: p.sistema,
+    pedido: `${p.pedido}
+<formato>A janela de 24 h fechou: a sua mensagem vai dentro deste modelo aprovado da Meta, no lugar de {{2}}:
+"${modelo.body.replace(/\s+/g, " ")}"
+O modelo já cumprimenta e diz que é a equipe da GSS: não cumprimente nem se apresente de novo. Se a mensagem do
+contato ficou dias sem resposta, comece pedindo desculpa pela demora, em poucas palavras. Uma mensagem só, sem quebra
+de linha, até ${MAX_VARIAVEL_RETOMADA - 100} caracteres.</formato>`,
+  };
+}
+
+/** A Meta recusa variável com quebra de linha, tabulação ou mais de 4 espaços seguidos. */
+export function textoParaVariavel(texto: string, max = MAX_VARIAVEL_RETOMADA): string {
+  const t = String(texto || "").replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const corte = t.slice(0, max);
+  const fim = Math.max(corte.lastIndexOf(". "), corte.lastIndexOf("? "), corte.lastIndexOf("! "));
+  return (fim > max * 0.6 ? corte.slice(0, fim + 1) : corte.replace(/\s+\S*$/, "") + "…").trim();
 }

@@ -1,3 +1,4 @@
+import { transcreverBase64 } from "../_shared/transcrever_audio.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { sendWhatsAppText } from "../_shared/evo-sender.ts";
@@ -507,37 +508,14 @@ serve(async (req) => {
             : media.mimetype.includes("mp3")
             ? "mp3"
             : "m4a";
-          // Transcrição pelo Gemini (API nativa: aceita ogg/opus do WhatsApp direto em inline_data).
-          const whisperResp = await fetch(
-            `${GEMINI_NATIVO}/${MODELO_IA}:generateContent?key=${apiKey}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{
-                  parts: [
-                    { text: "Transcreva este áudio em português, palavra por palavra. Responda só com a transcrição." },
-                    { inline_data: { mime_type: media.mimetype.split(";")[0] || `audio/${ext}`, data: media.base64 } },
-                  ],
-                }],
-              }),
-            },
-          );
-          if (whisperResp.ok) {
-            const transcript = (((await whisperResp.json()).candidates?.[0]?.content?.parts ?? [])
-              .map((p: any) => p.text || "").join("")).trim();
-            if (transcript) {
-              processedText = finalText && finalText !== "[audio]"
-                ? `${finalText}\n[Áudio do médico]: ${transcript}`
-                : `[Áudio do médico]: ${transcript}`;
-              console.log(`[ia] 🎙️ Transcrição: ${transcript.slice(0, 100)}`);
-            }
-          } else {
-            console.warn(
-              `[ia] ⚠️ Transcrição ${whisperResp.status}: ${
-                (await whisperResp.text()).slice(0, 200)
-              }`,
-            );
+          // Transcrição pelo Gemini com reserva flash-lite (_shared/transcrever_audio.ts; em 01/12 o flash voltou 429).
+          const transcript = await transcreverBase64(media.base64, media.mimetype.split(";")[0] || `audio/${ext}`);
+          if (transcript && transcript !== "[sem fala]") {
+            processedText = finalText && finalText !== "[audio]"
+              ? `${finalText}\n[Áudio do médico]: ${transcript}`
+              : `[Áudio do médico]: ${transcript}`;
+            console.log(`[ia] 🎙️ Transcrição: ${transcript.slice(0, 100)}`);
+            if (msg_id) await supabase.from("sigzap_messages").update({ transcricao: transcript, transcricao_em: new Date().toISOString() }).eq("wa_message_id", msg_id);
           }
         }
       } catch (audioErr: any) {
