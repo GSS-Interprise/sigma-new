@@ -1,6 +1,6 @@
 {
   "dominio": "conversas",
-  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). Só períodos FECHADOS (ontem, ou até 20/11 na leitura de uma conversa fixa): o mesmo fato dá o mesmo hash e o texto usa hora absoluta (dd/mm hh:mm), nunca 'há X min'. A paridade refaz as contagens em SQL direto sobre sigzap_messages (sem passar por agente_conversas_base), com a mesma regra de números: Chakra cadastrado em Números WhatsApp com uso prospeccao, escalas, clientes, financeiro ou ambulatorio (pessoal nunca). O domínio nasce sem papel; o token da bateria (origem 'bateria') vê todos os domínios ativos. Sem nome nem telefone de contato aqui (LGPD): só o id de uma conversa.",
+  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). Só períodos FECHADOS (ontem, ou até 20/11 na leitura de uma conversa fixa): o mesmo fato dá o mesmo hash e o texto usa hora absoluta (dd/mm hh:mm), nunca 'há X min'. A paridade refaz as contagens em SQL direto sobre sigzap_messages (sem passar por agente_conversas_base), com a mesma regra de números: Chakra cadastrado em Números WhatsApp com uso prospeccao, escalas, clientes, financeiro ou ambulatorio (pessoal nunca). O domínio nasce sem papel; o token da bateria (origem 'bateria') vê todos os domínios ativos. Sem nome nem telefone de contato aqui (LGPD): só o id de uma conversa. conversas_pendentes (01/12) é ao vivo: a paridade refaz os grupos sobre conversas_painel_base, a mesma base da tela.",
   "casos": [
     {
       "nome": "conversas_ontem",
@@ -54,6 +54,19 @@
       "paridade": {
         "mensagens": "select least(20, count(*)) from sigzap_messages m where m.conversation_id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85' and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'",
         "total": "select count(*) from sigzap_messages m where m.conversation_id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85' and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'"
+      }
+    },
+    {
+      "nome": "conversas_pendentes",
+      "pergunta": "Quem está esperando resposta na prospecção agora?",
+      "ferramenta": "conversas_pendentes",
+      "argumentos": {
+        "limite": 3
+      },
+      "texto_ao_vivo": true,
+      "paridade": {
+        "lead_quente": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)",
+        "esperando": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and not (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)) and b.esperando_desde is not null and b.esperando_desde > now() - make_interval(mins => b.meta_min * 6)"
       }
     },
     {

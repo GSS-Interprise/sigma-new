@@ -53,9 +53,15 @@ function usePainel() {
   return useQuery({
     queryKey: ["conversas-painel"],
     queryFn: async () => {
-      const { data, error } = await (supabase as any).rpc("conversas_painel", { p_dias: 14 });
-      if (error) throw new Error(error.message);
-      return (data || []) as Conversa[];
+      // em páginas: a API devolve no máximo 1.000 linhas por chamada (eram 1.575 em 01/12 e a tela mostrava só 1.000)
+      const todas: Conversa[] = [];
+      for (let de = 0; ; de += 1000) {
+        const { data, error } = await (supabase as any).rpc("conversas_painel", { p_dias: 14 }).range(de, de + 999);
+        if (error) throw new Error(error.message);
+        todas.push(...((data || []) as Conversa[]));
+        if (!data || data.length < 1000) break;
+      }
+      return todas;
     },
     refetchInterval: 60_000,
   });

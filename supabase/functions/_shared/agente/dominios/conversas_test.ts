@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { casarNumeros, conversas, filtrarNumeros, lerPeriodo, quando, remetente, textoMensagem } from "./conversas.ts";
+import { casarNumeros, conversas, filtrarNumeros, grupoPendente, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
 import { ErroFerramenta } from "../tipos.ts";
 import { validarRegistro } from "../registro.ts";
 
@@ -81,4 +81,26 @@ Deno.test("domínio conversas: prefixo, rotas para ferramentas que existem e só
   const nomesF = new Set(conversas.ferramentas.map((f) => f.nome));
   for (const r of conversas.guia.rotas) assertEquals(nomesF.has(r.ferramenta), true, r.ferramenta);
   assertEquals([...nomesF].every((n) => n.startsWith("conversas_")), true);
+});
+
+// ---- conversas_pendentes (01/12/2026) ----
+const linhaBase: LinhaPainel = {
+  conversation_id: "c1", contato_nome: "Dra. Ana", contato_telefone: "5547999990009", numero: "5547936183416", numero_nome: null,
+  dono_numero: "Carla", assumido_por: null, ultima_em: "2026-12-01T12:00:00Z", ultima_texto: "Qual o valor?", ultima_nossa: false,
+  esperando_desde: "2026-12-01T12:00:00Z", ia_atuando: false, campanha: null, etapa_lead: null, resultado: null, resumo: null,
+  objecao: null, meta_min: 10, fonte: "sigma", sugestao_id: null, sugestao_texto: null,
+};
+Deno.test("grupoPendente: urgente passou de 6x a meta; antes disso, esperando", () => {
+  assertEquals(grupoPendente(linhaBase, new Date("2026-12-01T13:00:00Z")), "urgentes");
+  assertEquals(grupoPendente(linhaBase, new Date("2026-12-01T12:30:00Z")), "esperando");
+});
+Deno.test("grupoPendente: lead quente sem dono vem antes; IA atuando e última nossa não são pendência", () => {
+  assertEquals(grupoPendente({ ...linhaBase, resultado: "interessado" }, new Date("2026-12-01T13:00:00Z")), "lead_quente");
+  assertEquals(grupoPendente({ ...linhaBase, resultado: "interessado", assumido_por: "Bruno" }, new Date("2026-12-01T13:00:00Z")), "urgentes");
+  assertEquals(grupoPendente({ ...linhaBase, ia_atuando: true }, new Date("2026-12-01T13:00:00Z")), null);
+  assertEquals(grupoPendente({ ...linhaBase, esperando_desde: null, ultima_nossa: true }, new Date("2026-12-01T13:00:00Z")), null);
+});
+Deno.test("nomePendente: telefone nunca sai inteiro", () => {
+  assertEquals(nomePendente({ ...linhaBase, contato_nome: "+5547999990009" }), "contato final 0009");
+  assertEquals(nomePendente({ ...linhaBase, contato_nome: "  Dra.   Ana  " }), "Dra. Ana");
 });
