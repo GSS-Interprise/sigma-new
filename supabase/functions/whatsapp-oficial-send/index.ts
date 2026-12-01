@@ -199,6 +199,13 @@ serve(async (req) => {
     }
 
     const input = await req.json().catch(() => ({}));
+    // Envio pelo Claude dos sócios (01/12/2026, docs/arquitetura/responder-pelo-claude.md): o sigma-mcp chama com a
+    // chave de serviço e diz em nome de quem; a mensagem grava essa pessoa como autora e a origem 'claude_mcp'.
+    // Só vale com service role: um usuário comum nunca consegue mandar em nome de outro.
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const emNomeDe = isServiceRole && UUID_RE.test(String(input.em_nome_de || "")) ? String(input.em_nome_de) : null;
+    const origemEnvio = emNomeDe && input.origem === "claude_mcp" ? "claude_mcp" : null;
+    const mcpEnvioId = origemEnvio && UUID_RE.test(String(input.mcp_envio_id || "")) ? String(input.mcp_envio_id) : null;
     const campaignLeadId = String(input.campaign_lead_id || "");
     const conversationIdInput = String(input.conversation_id || "");
     const leadIdInput = String(input.lead_id || "");
@@ -741,11 +748,11 @@ serve(async (req) => {
       provider: sender.provider,
       provider_message_id: providerMessage.sid || providerMessage.id,
       from_me: true,
-      sent_by_user_id: user?.id || null,
+      sent_by_user_id: user?.id || emNomeDe || null,
       message_text: visibleBody,
       message_type: "text",
       message_status: providerMessage.status || "queued",
-      raw_payload: providerMessage,
+      raw_payload: origemEnvio ? { ...providerMessage, origem: origemEnvio, mcp_envio_id: mcpEnvioId } : providerMessage,
       sent_at: now,
     });
     if (messageError) throw messageError;

@@ -119,11 +119,12 @@ Hoje a IA responde em segundos, sem rascunho para alguém editar. Proposta em du
 
 ## 6. Plano de execução
 
-1. **T1:** domínio `conversas` (leitura) no MCP, casos de consistência e bateria verde.
-2. **T2:** tabela `mcp_envios`, envio comum extraído do `whatsapp-oficial-send` para `_shared` e permissão
-   `pode_enviar`.
-3. **T3:** `conversa_preparar_resposta` e `conversa_enviar`, com testes de código vencido, outro usuário e contato
-   que escreveu depois.
+1. **T1 (feita, 01/12, 6dd98025):** `conversas_pendentes` no domínio `conversas`, da mesma base do painel; bateria 36/36.
+2. **T2 (feita, 01/12):** tabela `mcp_envios`, permissão `agente_envio_liberados` (nasce vazia; só o Raul, para teste)
+   e modo "em nome de" no `whatsapp-oficial-send` (só com a chave de serviço), em vez de extrair o envio.
+3. **T3 (feita, 01/12):** `conversas_preparar_resposta` e `conversas_enviar` (código de 6 caracteres, 10 min, uso
+   único, preso ao usuário e ao token; recusa se o contato escreveu depois da prévia ou se a janela fechou; quem envia
+   assume a conversa). Testado sem enviar: sem liberação, prévia e código errado. Falta o primeiro envio real.
 4. **T4:** rastro na tela ("enviada pelo Claude de ...") em Conversas e no painel.
 5. **T5:** `equipe_avisar` com o limite por hora.
 6. **T6:** `ia_modo = rascunho` na campanha, com a IA gravando rascunho em vez de enviar, e o rascunho como sugestão.

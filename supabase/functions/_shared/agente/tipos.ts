@@ -4,7 +4,7 @@
 
 /** O que a edge entrega para a ferramenta. `svc` é o cliente do Supabase com service role (ignora RLS:
  * a permissão já foi checada antes de chegar aqui). `agora` é fixado por chamada para o "hoje" ser um só. */
-export type Ctx = { svc: any; userId: string; agora: Date };
+export type Ctx = { svc: any; userId: string; agora: Date; tokenId?: string; bateria?: boolean };
 
 /** De onde veio o dado e de quando ele é. `atualizado_em` null = a fonte nunca sincronizou. */
 export type Fonte = { nome: string; atualizado_em: string | null };
@@ -35,6 +35,8 @@ export type Ferramenta = {
   titulo: string;
   descricao: string;
   inputSchema: Record<string, unknown>;
+  /** Ferramenta que muda algo fora do Sigma (envio de mensagem, 01/12/2026). O cliente vê readOnlyHint = false. */
+  escrita?: boolean;
   executar: (ctx: Ctx, args: Record<string, unknown>) => Promise<Resultado>;
 };
 

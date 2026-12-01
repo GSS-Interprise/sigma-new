@@ -273,7 +273,7 @@ async function tratar(svc: SupabaseClient, s: Sessao, m: Msg): Promise<unknown |
       return ok({
         tools: exp.ferramentas.map((f) => ({
           name: f.nome, title: f.titulo, description: f.descricao, inputSchema: f.inputSchema,
-          annotations: { readOnlyHint: true, openWorldHint: false },
+          annotations: f.escrita ? { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } : { readOnlyHint: true, openWorldHint: false },
         })),
       });
     case "tools/call": {
@@ -289,7 +289,7 @@ async function tratar(svc: SupabaseClient, s: Sessao, m: Msg): Promise<unknown |
         if (!f) {
           throw new ErroFerramenta(bloq ? `seu usuário não tem acesso a ${bloq.titulo}; peça ao administrador do Sigma` : `ferramenta desconhecida: ${nome}`);
         }
-        const r = await f.executar({ svc, userId: s.userId, agora: new Date() }, args);
+        const r = await f.executar({ svc, userId: s.userId, agora: new Date(), tokenId: s.tokenId, bateria: s.bateria }, args);
         const hash = await hashResultado(nome, r.dados);
         // sigma_guia grava o domínio pedido (mostra o que as pessoas procuram, inclusive o "em breve").
         const dominioGuia = nome === "sigma_guia" ? String(args.dominio ?? "").trim().toLowerCase() || null : null;

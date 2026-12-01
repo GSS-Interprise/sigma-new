@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { casarNumeros, conversas, filtrarNumeros, grupoPendente, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
+import { casarNumeros, conversas, filtrarNumeros, gerarCodigo, grupoPendente, hashCodigo, janelaAberta, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
 import { ErroFerramenta } from "../tipos.ts";
 import { validarRegistro } from "../registro.ts";
 
@@ -103,4 +103,21 @@ Deno.test("grupoPendente: lead quente sem dono vem antes; IA atuando e última n
 Deno.test("nomePendente: telefone nunca sai inteiro", () => {
   assertEquals(nomePendente({ ...linhaBase, contato_nome: "+5547999990009" }), "contato final 0009");
   assertEquals(nomePendente({ ...linhaBase, contato_nome: "  Dra.   Ana  " }), "Dra. Ana");
+});
+
+// ---- envio pelo Claude (01/12/2026) ----
+Deno.test("gerarCodigo: 6 caracteres sem 0, O, 1 e I", () => {
+  const c = gerarCodigo(new Uint8Array([0, 1, 2, 3, 31, 255]));
+  assertEquals(c.length, 6);
+  assertEquals(/[01OI]/.test(c), false);
+});
+Deno.test("hashCodigo: ignora espaço e caixa", async () => {
+  assertEquals(await hashCodigo(" abc234 "), await hashCodigo("ABC234"));
+});
+Deno.test("janelaAberta: 24 h da última fala ou a data da Meta, com 2 min de folga", () => {
+  const agora = new Date("2026-12-01T12:00:00Z");
+  assertEquals(janelaAberta(null, "2026-11-30T12:30:00Z", agora), true);
+  assertEquals(janelaAberta(null, "2026-11-30T11:59:00Z", agora), false);
+  assertEquals(janelaAberta("2026-12-01T12:01:00Z", null, agora), false);
+  assertEquals(janelaAberta("2026-12-01T13:00:00Z", null, agora), true);
 });
