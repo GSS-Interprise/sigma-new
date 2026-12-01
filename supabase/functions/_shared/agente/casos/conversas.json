@@ -52,8 +52,8 @@
         "limite": 20
       },
       "paridade": {
-        "mensagens": "select least(20, count(*)) from sigzap_messages m where m.conversation_id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85' and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'",
-        "total": "select count(*) from sigzap_messages m where m.conversation_id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85' and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'"
+        "mensagens": "select least(20, count(*)) from sigzap_messages m where m.conversation_id in (select c.id from sigzap_conversations c join sigzap_instances i on i.id = c.instance_id and i.provider = 'chakra' join whatsapp_chakra_connections w on regexp_replace(w.phone_e164, '[^0-9]', '', 'g') = regexp_replace(i.phone_number, '[^0-9]', '', 'g') join sigzap_contacts ct on ct.id = c.contact_id where public.fone_chave(coalesce(ct.contact_phone, split_part(ct.contact_jid, '@', 1))) = (select public.fone_chave(coalesce(k.contact_phone, split_part(k.contact_jid, '@', 1))) from sigzap_conversations x join sigzap_contacts k on k.id = x.contact_id where x.id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85')) and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'",
+        "total": "select count(*) from sigzap_messages m where m.conversation_id in (select c.id from sigzap_conversations c join sigzap_instances i on i.id = c.instance_id and i.provider = 'chakra' join whatsapp_chakra_connections w on regexp_replace(w.phone_e164, '[^0-9]', '', 'g') = regexp_replace(i.phone_number, '[^0-9]', '', 'g') join sigzap_contacts ct on ct.id = c.contact_id where public.fone_chave(coalesce(ct.contact_phone, split_part(ct.contact_jid, '@', 1))) = (select public.fone_chave(coalesce(k.contact_phone, split_part(k.contact_jid, '@', 1))) from sigzap_conversations x join sigzap_contacts k on k.id = x.contact_id where x.id = 'fbbfb936-9bd6-4a54-8f09-cb2a4093db85')) and m.sent_at < timestamp '2026-11-21 00:00' at time zone 'America/Sao_Paulo'"
       }
     },
     {

@@ -46,6 +46,13 @@ const GRUPOS: { valor: GrupoNumeros; rotulo: string }[] = [
 // conversas_numeros já devolve uso "prospeccao" para número sem tipo e para a Zenvia
 const grupoDoNumero = (n: NumeroConversa): GrupoNumeros => ((n.uso || "prospeccao") === "prospeccao" ? "prospeccao" : "outros");
 
+// Mesma regra de public.fone_chave: 11 dígitos sem o 55, com o 9 do celular.
+const chaveFone = (v: string | null | undefined) => {
+  let d = (v || "").replace(/\D/g, "");
+  if (d.length >= 12 && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 10 && /[6-9]/.test(d[2])) d = d.slice(0, 2) + "9" + d.slice(2);
+  return d.length >= 10 ? d : "";
+};
 const fone = (v: string | null | undefined) => {
   const d = String(v || "").replace(/\D/g, "").replace(/^55/, "");
   return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : String(v || "");
@@ -103,7 +110,20 @@ export default function Conversas() {
   }), [todosNumeros]);
   const instanceIds = useMemo(() => (numeroSel ? [numeroSel] : numeros.map((n) => n.instance_id)), [numeroSel, numeros]);
   const lista = useListaConversas(instanceIds, filtro, buscaAplicada, user?.id || null);
-  const conversas = useMemo(() => (lista.data?.pages || []).flat(), [lista.data]);
+  // Um médico, uma linha (Heron, 01/12): o mesmo telefone em vários números da GSS aparece uma vez só, na conversa
+  // mais recente; ao abrir, a linha do tempo junta todos os números (conversa_unificada).
+  const { conversas, outrosNumeros } = useMemo(() => {
+    const vistos = new Map<string, number>();
+    const unicas: ConversaItem[] = [];
+    for (const c of (lista.data?.pages || []).flat()) {
+      const k = chaveFone(c.contact?.contact_phone) || c.id;
+      if (vistos.has(k)) { vistos.set(k, (vistos.get(k) || 0) + 1); continue; }
+      vistos.set(k, 0);
+      unicas.push(c);
+    }
+    const outros = new Map(unicas.map((c) => [c.id, vistos.get(chaveFone(c.contact?.contact_phone) || c.id) || 0]));
+    return { conversas: unicas, outrosNumeros: outros };
+  }, [lista.data]);
   const numeroPorInstancia = useMemo(() => new Map(todosNumeros.map((n) => [n.instance_id, n])), [todosNumeros]);
   // Conversa aberta por link pode não estar na página carregada da lista: busca a linha dela.
   const naLista = conversas.find((c) => c.id === conversaId);
@@ -181,7 +201,7 @@ export default function Conversas() {
               ) : (
                 <ul>
                   {conversas.map((c) => (
-                    <LinhaConversa key={c.id} conversa={c} ativa={c.id === conversaId} mostrarNumero={!numeroSel}
+                    <LinhaConversa key={c.id} conversa={c} ativa={c.id === conversaId} mostrarNumero={!numeroSel} outros={outrosNumeros.get(c.id) || 0}
                       numero={numeroPorInstancia.get(c.instance_id)} onClick={() => abrir(c)} />
                   ))}
                 </ul>
@@ -260,8 +280,8 @@ function Avatar({ nome, foto, className }: { nome: string; foto?: string | null;
   );
 }
 
-function LinhaConversa({ conversa, ativa, numero, mostrarNumero, onClick }: {
-  conversa: ConversaItem; ativa: boolean; numero?: NumeroConversa; mostrarNumero: boolean; onClick: () => void;
+function LinhaConversa({ conversa, ativa, numero, mostrarNumero, outros, onClick }: {
+  conversa: ConversaItem; ativa: boolean; numero?: NumeroConversa; mostrarNumero: boolean; outros: number; onClick: () => void;
 }) {
   const nome = nomeConversa(conversa);
   return (
@@ -283,7 +303,7 @@ function LinhaConversa({ conversa, ativa, numero, mostrarNumero, onClick }: {
             )}
           </span>
           {mostrarNumero && numero && (
-            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/80">pelo {fone(numero.phone_e164)}</span>
+            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground/80">pelo {fone(numero.phone_e164)}{outros > 0 ? ` e mais ${outros} ${outros === 1 ? "número" : "números"}` : ""}</span>
           )}
         </span>
       </button>
@@ -332,7 +352,10 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   // Portão de LGPD (supabase_config.sugestao_resposta_usos): número sem tipo conta como prospecção, igual à edge.
   const sugestaoLiberada = usosLiberados.includes(numero?.uso || "prospeccao");
 
-  const ultimaDoMedico = [...mensagens].reverse().find((m) => !m.from_me)?.sent_at;
+  // A janela de 24 h é por número: conta só o que o médico escreveu NESTA conversa, não nos outros números da linha unificada.
+  const ultimaDoMedico = [...mensagens].reverse().find((m) => !m.from_me && (!m.conversation_id || m.conversation_id === conversa.id))?.sent_at;
+  // Conversa unificada: quantos números da GSS aparecem na linha do tempo deste médico.
+  const qtdNumeros = new Set(mensagens.map((m) => m.numero_nome || m.numero || "")).size;
   const janelaAberta = (conversa.service_window_expires_at && new Date(conversa.service_window_expires_at).getTime() > Date.now())
     || (!!ultimaDoMedico && Date.now() - new Date(ultimaDoMedico).getTime() < 24 * 3600 * 1000);
   const minha = conversa.assigned_user_id === userId;
@@ -451,6 +474,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   });
 
   let diaAnterior = "";
+  let numeroAnterior = "";
   return (
     <section className="flex min-h-0 flex-col bg-[#efeae2] dark:bg-[#0b141a]">
       <header className="flex items-center gap-3 border-b bg-background px-4 py-2.5">
@@ -460,6 +484,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
           <p className="truncate text-xs text-muted-foreground">
             {fone(conversa.contact?.contact_phone)}{numero ? ` · pelo ${fone(numero.phone_e164)}` : ""}
           </p>
+          {qtdNumeros > 1 && <p className="truncate text-xs font-medium text-foreground">Histórico de {qtdNumeros} números da GSS juntos</p>}
         </div>
         {minha ? (
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><UserCheck className="h-4 w-4" /> Sua conversa</span>
@@ -483,11 +508,20 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
           const dia = rotuloDia(new Date(m.sent_at));
           const separador = dia !== diaAnterior;
           diaAnterior = dia;
+          // Conversa unificada: um aviso no meio da conversa quando a mensagem passa a ser por outro número da GSS.
+          const numeroMsg = m.numero_nome || fone(m.numero);
+          const trocouNumero = qtdNumeros > 1 && !!numeroMsg && numeroMsg !== numeroAnterior;
+          if (numeroMsg) numeroAnterior = numeroMsg;
           return (
             <div key={m.id}>
               {separador && (
                 <div className="my-3 flex justify-center">
                   <span className="rounded-md bg-white/90 px-3 py-1 text-xs text-[#54656f] shadow-sm dark:bg-[#182229] dark:text-[#8696a0]">{dia}</span>
+                </div>
+              )}
+              {trocouNumero && (
+                <div className="my-2 flex justify-center">
+                  <span className="rounded-md bg-[#d1f4ff] px-3 py-1 text-xs font-medium text-[#0b4f6c] shadow-sm dark:bg-[#103844] dark:text-[#9de1f5]">Pelo número {numeroMsg}</span>
                 </div>
               )}
               <Balao mensagem={m} autores={autores} />
@@ -542,7 +576,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   );
 }
 
-function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<string, string> }) {
+function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; autores?: Map<string, string>; mostrarNumero?: boolean }) {
   const falhou = m.message_status === "failed";
   const conteudo = (() => {
     const url = m.media_url;
@@ -562,6 +596,8 @@ function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<str
     }
   })();
   const legenda = conteudo ? m.media_caption : m.message_text;
+  // Heron (01/12): na conversa unificada, cada mensagem diz por qual número da GSS passou.
+  const pelo = mostrarNumero && (m.numero_nome || m.numero) ? ` · pelo ${m.numero_nome || fone(m.numero)}` : "";
   return (
     <div className={cn("mb-1 flex", m.from_me ? "justify-end" : "justify-start")}>
       <div className={cn("max-w-[75%] rounded-lg px-2.5 pb-1 pt-1.5 text-sm shadow-sm",
@@ -578,15 +614,16 @@ function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<str
         {legenda && <p className="whitespace-pre-wrap break-words">{legenda}</p>}
         {m.origem === "claude_mcp" ? (
           <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#667781] dark:text-[#8696a0]">
-            <Sparkles className="h-3 w-3" /> Enviada pelo Claude de {(m.sent_by_user_id && autores?.get(m.sent_by_user_id)?.split(" ")[0]) || "alguém da equipe"}
+            <Sparkles className="h-3 w-3" /> Enviada pelo Claude de {(m.sent_by_user_id && autores?.get(m.sent_by_user_id)?.split(" ")[0]) || "alguém da equipe"}{pelo}
           </p>
         ) : m.from_me && (
           // Quem escreveu: a pessoa no Sigma, alguém no celular do número ou a IA/campanha (sem autor).
           <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">
             {m.sent_by_user_id ? `Enviada por ${autores?.get(m.sent_by_user_id)?.split(" ")[0] || "alguém da equipe"}`
-              : m.origem === "celular" ? "Enviada pelo celular do número" : "IA ou campanha"}
+              : m.origem === "celular" ? "Enviada pelo celular do número" : "IA ou campanha"}{pelo}
           </p>
         )}
+        {!m.from_me && pelo && <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">Recebida pelo {m.numero_nome || fone(m.numero)}</p>}
         {!conteudo && !legenda && <i className="text-muted-foreground">Mensagem sem texto ({m.message_type || "desconhecida"})</i>}
         <span className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-[#667781] dark:text-[#8696a0]">
           {format(new Date(m.sent_at), "HH:mm")}

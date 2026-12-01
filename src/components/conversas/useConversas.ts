@@ -46,6 +46,10 @@ export type Mensagem = {
   quoted_message_text: string | null;
   provider_error_message: string | null;
   sent_at: string;
+  /** conversa unificada: de qual conversa/número veio a mensagem ("Eduarda (3490)", "Zenvia") */
+  conversation_id?: string;
+  numero?: string | null;
+  numero_nome?: string | null;
 };
 
 export type ModeloConversa = {
@@ -140,14 +144,10 @@ export function useMensagens(conversaId: string | null) {
     enabled: !!conversaId,
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
-      let q = supabase
-        .from("sigzap_messages")
-        .select("id, from_me, message_text, message_type, message_status, media_url, media_mime_type, media_filename, media_caption, transcricao, quoted_message_text, provider_error_message, sent_at, sent_by_user_id, origem:raw_payload->>origem")
-        .eq("conversation_id", conversaId as string)
-        .order("sent_at", { ascending: false })
-        .limit(PAGINA);
-      if (pageParam) q = q.lt("sent_at", pageParam);
-      const { data, error } = await q;
+      // Conversa unificada (Heron, 01/12): todas as mensagens do mesmo telefone, de todos os números da GSS (campanha,
+      // Duda, Vini, Zenvia...), numa linha do tempo só. Cada mensagem diz por qual número passou.
+      // supabase/migrations/20261201280000_conversa_unificada.sql
+      const { data, error } = await rpc("conversa_unificada", { p_conversation_id: conversaId, p_antes: pageParam, p_limite: PAGINA });
       if (error) throw error;
       return (data || []) as unknown as Mensagem[];
     },
