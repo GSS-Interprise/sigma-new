@@ -6,8 +6,8 @@
 // mensagem, tempo e selo, resumo da IA). Dados: conversas_painel() — as mesmas regras de "esperando" do Tempo de resposta.
 import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { Bot, Flame, MessageCircle, Search, UserCheck } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Bot, Flame, Loader2, MessageCircle, Search, Sparkles, UserCheck } from "lucide-react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,6 +24,7 @@ type Conversa = {
   ia_atuando: boolean; campanha: string | null; etapa_lead: string | null;
   resultado: string | null; resumo: string | null; objecao: string | null;
   categoria: string | null; meta_min: number; fonte: "sigma" | "zenvia";
+  sugestao_id: string | null; sugestao_texto: string | null;
 };
 
 type Coluna = "ia" | "quente" | "esperando" | "contato";
@@ -220,13 +221,14 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
   const tempo = esperaMin !== null ? `espera há ${tempoCurto(esperaMin)}` : tempoCurto(minutosDesde(c.ultima_em, agora));
   const resumo = c.resumo || (c.objecao ? `Objeção: ${c.objecao}` : null);
   // Conversa da Zenvia não abre no Sigma (a resposta é dada na Zenvia): o cartão só informa.
-  const classe = cn("block rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", c.fonte === "sigma" && "hover:border-primary/60",
+  const classe = cn("rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", c.fonte === "sigma" && "hover:border-primary/60",
     urgente && "border-l-4 border-l-red-500");
-  const Caixa = ({ children }: { children: ReactNode }) => c.fonte === "zenvia"
-    ? <div className={classe}>{children}</div>
-    : <Link to={`/conversas?conversa=${c.conversation_id}`} className={classe}>{children}</Link>;
+  const Corpo = ({ children }: { children: ReactNode }) => c.fonte === "zenvia"
+    ? <div>{children}</div>
+    : <Link to={`/conversas?conversa=${c.conversation_id}`} className="block">{children}</Link>;
   return (
-    <Caixa>
+    <div className={classe}>
+    <Corpo>
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 truncate font-semibold" title={c.contato_nome}>{c.contato_nome}</span>
         <span className={cn("shrink-0 text-xs tabular-nums", esperaMin !== null ? "font-medium text-amber-800" : "text-muted-foreground")}>{tempo}</span>
@@ -243,6 +245,48 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
           : <span className="truncate text-muted-foreground" title={`Número final ${c.numero.slice(-4)}`}>{dono}{c.campanha ? ` · ${c.campanha}` : ""}</span>}
       </div>
       {resumo && <p className="mt-2 line-clamp-2 border-t pt-2 text-xs italic text-muted-foreground">{resumo}</p>}
-    </Caixa>
+    </Corpo>
+    {c.fonte === "sigma" && c.esperando_desde && <Sugestao c={c} />}
+    </div>
+  );
+}
+
+/**
+ * Sugestão de resposta da IA no cartão (Ramone, 01/12: "tem que ter"). A rotina conversas-sugestoes-auto gera sozinha a
+ * cada 5 min; sem sugestão ainda, o botão gera na hora (a mesma edge do botão de Conversas). Nada é enviado daqui:
+ * "Abrir e enviar" leva o texto para a caixa da conversa, onde a pessoa revisa e manda.
+ */
+function Sugestao({ c }: { c: Conversa }) {
+  const gerar = useMutation({
+    mutationFn: async () => {
+      const { data, error } = await supabase.functions.invoke("conversa-sugerir-resposta", { body: { conversation_id: c.conversation_id } });
+      if (error) throw new Error("Não consegui sugerir agora. Tente de novo.");
+      if (data?.fora_janela) throw new Error("Fora da janela de 24 h: abra a conversa para escolher um modelo.");
+      return { id: data?.sugestao_id as string | null, texto: String(data?.texto || "").trim() };
+    },
+  });
+  const texto = gerar.data?.texto || c.sugestao_texto;
+  const id = gerar.data?.id || c.sugestao_id;
+  if (!texto) {
+    return (
+      <div className="mt-2 border-t pt-2">
+        <button type="button" onClick={() => gerar.mutate()} disabled={gerar.isPending}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-60">
+          {gerar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+          {gerar.isPending ? "A IA está escrevendo…" : "Sugerir resposta"}
+        </button>
+        {gerar.isError && <p className="mt-1 text-xs text-red-700">{(gerar.error as Error).message}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-2 rounded-md bg-primary/5 p-2">
+      <p className="flex items-center gap-1 text-xs font-medium text-primary"><Sparkles className="h-3.5 w-3.5" /> Sugestão da IA</p>
+      <p className="mt-1 line-clamp-3 text-xs text-foreground">{texto}</p>
+      <Link to={`/conversas?conversa=${c.conversation_id}${id ? `&sugestao=${id}` : ""}`}
+        className="mt-1.5 inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
+        Abrir e enviar
+      </Link>
+    </div>
   );
 }

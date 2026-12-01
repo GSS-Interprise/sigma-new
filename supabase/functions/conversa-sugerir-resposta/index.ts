@@ -134,14 +134,20 @@ Deno.serve(async (req) => {
   const url = Deno.env.get("SUPABASE_URL")!;
   const svc = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const jwt = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  const { data: u } = await svc.auth.getUser(jwt);
-  if (!u?.user) return json({ error: "Entre no Sigma de novo." }, 401);
-  const userId = u.user.id;
-
-  const { data: podeVer } = await svc.rpc("pode_modulo", { p_uid: userId, p_modulo: "disparos", p_acao: "visualizar" });
-  if (!podeVer) return json({ error: "Você não tem acesso às Conversas." }, 403);
-
   const body = await req.json().catch(() => ({}));
+  // Modo automático (01/12, Painel de conversas: a sugestão já vem no cartão): só a rotina conversas-sugestoes-auto, com a
+  // chave de serviço. Gera só texto com a janela aberta e grava sem pessoa (automatica = true); quem envia continua
+  // sendo a pessoa, pela tela.
+  const automatico = body.automatico === true && jwt === Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  let userId: string | null = null;
+  if (!automatico) {
+    const { data: u } = await svc.auth.getUser(jwt);
+    if (!u?.user) return json({ error: "Entre no Sigma de novo." }, 401);
+    userId = u.user.id;
+    const { data: podeVer } = await svc.rpc("pode_modulo", { p_uid: userId, p_modulo: "disparos", p_acao: "visualizar" });
+    if (!podeVer) return json({ error: "Você não tem acesso às Conversas." }, 403);
+  }
+
   const conversaId = String(body.conversation_id || "");
   if (!/^[0-9a-f-]{36}$/i.test(conversaId)) return json({ error: "Conversa inválida." }, 400);
 
@@ -170,6 +176,7 @@ Deno.serve(async (req) => {
   const ultimaDoContato = [...msgs].reverse().find((m) => !m.from_me)?.sent_at || null;
   const aberta = janelaAberta(conv.service_window_expires_at, ultimaDoContato);
   if (aberta && !msgs.length) return json({ error: "A conversa ainda não tem mensagens para a IA ler." }, 422);
+  if (automatico && !aberta) return json({ fora_janela: true, pulado: true });
 
   // Contexto: cadastro do contato, campanha mais recente dele (briefing sem o que é sigiloso) e quem vai enviar.
   let contato: Contexto["contato"] = null;
@@ -191,7 +198,9 @@ Deno.serve(async (req) => {
   // deno-lint-ignore no-explicit-any
   const nomeContato = (conv as any).contact?.contact_name as string | null;
   if (!contato && nomeContato) contato = { nome: nomeContato, especialidade: null, cidade: null, uf: null };
-  const { data: perfil } = await svc.from("profiles").select("nome_completo").eq("id", userId).maybeSingle();
+  // remetente: quem pediu; no automático, o dono do número (quem vai responder por ele)
+  const { data: dono } = automatico ? await svc.from("whatsapp_chakra_connections").select("responsavel_id").eq("phone_e164", inst.phone_number).limit(1).maybeSingle() : { data: null };
+  const { data: perfil } = await svc.from("profiles").select("nome_completo").eq("id", userId ?? dono?.responsavel_id ?? "00000000-0000-0000-0000-000000000000").maybeSingle();
   const ctx: Contexto = { uso, remetente: primeiroNome(perfil?.nome_completo), contato, campanha };
   const conversa = transcricao(msgs);
 
@@ -202,7 +211,7 @@ Deno.serve(async (req) => {
       const texto = limparSugestao(g.texto);
       if (!texto) throw new Error("resposta vazia");
       const { data: s } = await svc.from("conversa_sugestoes")
-        .insert({ conversation_id: conversaId, user_id: userId, tipo: "texto", texto_sugerido: texto, modelo_ia: g.modelo, motor: g.motor })
+        .insert({ conversation_id: conversaId, user_id: userId, tipo: "texto", texto_sugerido: texto, modelo_ia: g.modelo, motor: g.motor, automatica: automatico })
         .select("id").single();
       return json({ texto, motor: g.motor, sugestao_id: s?.id ?? null });
     }

@@ -162,7 +162,8 @@ export default function Conversas() {
             </div>
           </aside>
           {conversa ? (
-            <JanelaConversa key={conversa.id} conversa={conversa} numero={numeroPorInstancia.get(conversa.instance_id)} userId={user?.id || null} />
+            <JanelaConversa key={conversa.id} conversa={conversa} numero={numeroPorInstancia.get(conversa.instance_id)} userId={user?.id || null}
+              sugestaoInicial={conversa.id === params.get("conversa") ? params.get("sugestao") : null} />
           ) : (
             <div className="flex min-h-0 flex-col items-center justify-center gap-2 bg-[#f0f2f5] p-6 text-center text-muted-foreground dark:bg-[#0b141a]">
               <MessageSquareText className="h-10 w-10 opacity-40" />
@@ -256,7 +257,7 @@ function LinhaConversa({ conversa, ativa, numero, mostrarNumero, onClick }: {
   );
 }
 
-function JanelaConversa({ conversa, numero, userId }: { conversa: ConversaItem; numero?: NumeroConversa; userId: string | null }) {
+function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { conversa: ConversaItem; numero?: NumeroConversa; userId: string | null; sugestaoInicial?: string | null }) {
   const qc = useQueryClient();
   const msgs = useMensagens(conversa.id);
   const mensagens = useMemo(() => (msgs.data?.pages || []).flat().slice().reverse(), [msgs.data]);
@@ -267,6 +268,19 @@ function JanelaConversa({ conversa, numero, userId }: { conversa: ConversaItem; 
   const [sugestao, setSugestao] = useState<{ id: string | null; texto: string } | null>(null);
   const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null } | null>(null);
   const [modeloAberto, setModeloAberto] = useState(false);
+  // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
+  useEffect(() => {
+    if (!sugestaoInicial) return;
+    let vivo = true;
+    (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, sent_at")
+      .eq("id", sugestaoInicial).eq("conversation_id", conversa.id).maybeSingle()
+      .then(({ data }: { data: { id: string; texto_sugerido: string; tipo: string; sent_at: string | null } | null }) => {
+        if (!vivo || !data || data.tipo !== "texto" || data.sent_at) return;
+        setTexto(data.texto_sugerido);
+        setSugestao({ id: data.id, texto: data.texto_sugerido });
+      });
+    return () => { vivo = false; };
+  }, [sugestaoInicial, conversa.id]);
   const nome = nomeConversa(conversa);
   const { data: usosLiberados = ["prospeccao"] } = useUsosSugestao();
   // Portão de LGPD (supabase_config.sugestao_resposta_usos): número sem tipo conta como prospecção, igual à edge.

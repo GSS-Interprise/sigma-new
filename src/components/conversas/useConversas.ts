@@ -181,7 +181,8 @@ export type SugestaoResposta = {
 /** Mede a sugestão: o que foi enviado e se saiu igual ao sugerido. Falha aqui não pode atrapalhar o envio. */
 export async function registrarEnvioSugestao(sugestaoId: string, enviado: string, semEdicao: boolean) {
   await (supabase as any).from("conversa_sugestoes")
-    .update({ texto_enviado: enviado, enviado_sem_edicao: semEdicao, sent_at: new Date().toISOString() })
+    // user_id: a sugestão automática (Painel de conversas) nasce sem pessoa; quem envia passa a ser o dono dela
+    .update({ texto_enviado: enviado, enviado_sem_edicao: semEdicao, sent_at: new Date().toISOString(), user_id: (await supabase.auth.getUser()).data.user?.id })
     .eq("id", sugestaoId)
     .then(() => null, () => null);
 }
