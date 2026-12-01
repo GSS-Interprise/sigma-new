@@ -1,0 +1,240 @@
+// Painel de conversas (01/12/2026), pedido do Heron com o print do painel do Stay Home.
+// Pergunta da tela (sócios e coordenação): "quais conversas da equipe estão esperando alguém agora, e de quem?".
+// Decisão: cobrar a pessoa ou abrir a conversa. Topo: urgentes, esperando, lead quente sem dono e fechados em 30 dias;
+// filtros de espera (parados 24 h / 48 h / 7 dias); colunas por etapa com um cartão por conversa (nome, última
+// mensagem, tempo e selo, resumo da IA). Dados: conversas_painel() — as mesmas regras de "esperando" do Tempo de resposta.
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Bot, Flame, MessageCircle, Search, UserCheck } from "lucide-react";
+import { AppLayout } from "@/components/layout/AppLayout";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import { supabase } from "@/integrations/supabase/client";
+import { minutosDesde, tempoCurto, TIPOS_NUMERO, type TipoNumero, useAgora } from "@/components/atendimento/useAtendimento";
+
+type Conversa = {
+  conversation_id: string; contato_nome: string; contato_telefone: string; lead_id: string | null;
+  numero: string; numero_nome: string | null; uso: string | null; dono_numero: string | null; assumido_por: string | null;
+  ultima_em: string; ultima_texto: string | null; ultima_nossa: boolean;
+  esperando_desde: string | null; pendentes: number;
+  ia_atuando: boolean; campanha: string | null; etapa_lead: string | null;
+  resultado: string | null; resumo: string | null; objecao: string | null;
+  categoria: string | null; meta_min: number;
+};
+
+type Coluna = "ia" | "quente" | "esperando" | "contato";
+const COLUNAS: { id: Coluna; titulo: string; sub: string; icone: typeof Bot; cor: string }[] = [
+  { id: "ia", titulo: "IA atendendo", sub: "A IA está conversando", icone: Bot, cor: "border-t-sky-500" },
+  { id: "quente", titulo: "Lead quente", sub: "Mostrou interesse: alguém precisa assumir", icone: Flame, cor: "border-t-red-500" },
+  { id: "esperando", titulo: "Esperando a equipe", sub: "O contato escreveu e ninguém respondeu", icone: MessageCircle, cor: "border-t-amber-500" },
+  { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa", icone: UserCheck, cor: "border-t-emerald-600" },
+];
+
+type Filtro = "todas" | "urgentes" | "esperando" | "24h" | "48h" | "7d";
+const FILTROS: { id: Filtro; rotulo: string }[] = [
+  { id: "todas", rotulo: "Todas" }, { id: "urgentes", rotulo: "Urgentes" }, { id: "esperando", rotulo: "Esperando resposta" },
+  { id: "24h", rotulo: "Parados 24 h" }, { id: "48h", rotulo: "Parados 48 h" }, { id: "7d", rotulo: "Parados +7 dias" },
+];
+
+const RESULTADO: Record<string, string> = {
+  interessado: "Interessado", indicacao: "Indicou um colega", objecao: "Tem uma objeção", sem_interesse: "Sem interesse",
+  fora_do_perfil: "Fora do perfil", contato_errado: "Número errado", filtro_secretaria: "Secretária", desconfianca: "Desconfiou",
+};
+const USO: Record<string, string> = { prospeccao: "Prospecção", escalas: "Escalas", clientes: "Clientes", ambulatorio: "Ambulatório", radiologia: "Radiologia" };
+
+const quente = (c: Conversa) => !c.assumido_por && (c.etapa_lead === "quente" || c.resultado === "interessado");
+const colunaDe = (c: Conversa): Coluna => (quente(c) ? "quente" : c.ia_atuando ? "ia" : c.esperando_desde ? "esperando" : "contato");
+
+function usePainel() {
+  return useQuery({
+    queryKey: ["conversas-painel"],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).rpc("conversas_painel", { p_dias: 14 });
+      if (error) throw new Error(error.message);
+      return (data || []) as Conversa[];
+    },
+    refetchInterval: 60_000,
+  });
+}
+
+function useFechadosNoMes() {
+  return useQuery({
+    queryKey: ["conversas-painel-fechados"],
+    queryFn: async () => {
+      const agora = new Date();
+      const inicio = new Date(agora.getTime() - 30 * 86_400_000).toISOString();
+      const { count, error } = await (supabase as any).from("campanha_leads").select("id", { count: "exact", head: true })
+        .eq("status", "convertido").gte("data_status", inicio);
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    },
+    staleTime: 300_000,
+  });
+}
+
+export default function PainelConversas() {
+  const agora = useAgora(30_000);
+  const painel = usePainel();
+  const fechados = useFechadosNoMes();
+  const [filtro, setFiltro] = useState<Filtro>("todas");
+  const [tipo, setTipo] = useState<TipoNumero>("todos");
+  const [dono, setDono] = useState("todos");
+  const [busca, setBusca] = useState("");
+
+  const todas = painel.data ?? [];
+  const espera = (c: Conversa) => (c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : 0);
+  // Urgente = passou de 6× a meta do contato (o mesmo vermelho do Tempo de resposta quando a regra não tem aviso de coordenação).
+  const urgente = (c: Conversa) => !!c.esperando_desde && !c.ia_atuando && espera(c) >= c.meta_min * 6;
+  const donoDe = (c: Conversa) => c.assumido_por || c.dono_numero || "Sem dono";
+
+  const donos = useMemo(() => [...new Set(todas.map(donoDe))].sort((a, b) => a.localeCompare(b)), [todas]);
+  const visiveis = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return todas.filter((c) => {
+      if (tipo !== "todos" && c.uso !== tipo) return false;
+      if (dono !== "todos" && donoDe(c) !== dono) return false;
+      if (q && !`${c.contato_nome} ${c.contato_telefone} ${c.campanha ?? ""}`.toLowerCase().includes(q)) return false;
+      const m = espera(c);
+      if (filtro === "urgentes") return urgente(c);
+      if (filtro === "esperando") return !!c.esperando_desde;
+      if (filtro === "24h") return !!c.esperando_desde && m >= 24 * 60;
+      if (filtro === "48h") return !!c.esperando_desde && m >= 48 * 60;
+      if (filtro === "7d") return !!c.esperando_desde && m >= 7 * 24 * 60;
+      return true;
+    });
+  }, [todas, filtro, tipo, dono, busca, agora]);
+
+  const porColuna = useMemo(() => {
+    const g: Record<Coluna, Conversa[]> = { ia: [], quente: [], esperando: [], contato: [] };
+    for (const c of visiveis) g[colunaDe(c)].push(c);
+    // Quem espera há mais tempo primeiro; nas outras colunas, a conversa mais recente primeiro.
+    g.esperando.sort((a, b) => espera(b) - espera(a));
+    g.quente.sort((a, b) => espera(b) - espera(a) || b.ultima_em.localeCompare(a.ultima_em));
+    return g;
+  }, [visiveis, agora]);
+
+  const kpis = [
+    { rotulo: "Urgentes", valor: todas.filter(urgente).length, cor: "text-red-700", filtro: "urgentes" as Filtro },
+    { rotulo: "Esperando resposta", valor: todas.filter((c) => c.esperando_desde).length, cor: "text-amber-700", filtro: "esperando" as Filtro },
+    { rotulo: "Lead quente sem dono", valor: todas.filter(quente).length, cor: "text-foreground", filtro: null },
+    { rotulo: "Fechados em 30 dias", valor: fechados.data ?? null, cor: "text-emerald-700", filtro: null },
+  ];
+
+  return (
+    <AppLayout headerActions={(
+      <div className="min-w-0">
+        <h1 className="font-display text-2xl font-bold">Painel de conversas</h1>
+        <p className="truncate text-sm text-muted-foreground">Quem está esperando a equipe agora, em todos os números oficiais (últimos 14 dias)</p>
+      </div>
+    )}>
+      <div className="flex w-full flex-col gap-4 p-4 md:p-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {kpis.map((k) => (
+            <button key={k.rotulo} type="button" disabled={!k.filtro}
+              onClick={() => k.filtro && setFiltro(filtro === k.filtro ? "todas" : k.filtro)}
+              className={cn("rounded-lg border bg-card px-4 py-3 text-left transition-colors",
+                k.filtro && "hover:border-primary/50", k.filtro && filtro === k.filtro && "border-primary ring-1 ring-primary")}>
+              <span className={cn("block font-display text-3xl font-semibold tabular-nums", k.cor)}>
+                {painel.isLoading || k.valor === null ? <Skeleton className="h-9 w-14" /> : k.valor}
+              </span>
+              <span className="text-sm text-muted-foreground">{k.rotulo}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {FILTROS.map((f) => (
+            <button key={f.id} type="button" onClick={() => setFiltro(f.id)}
+              className={cn("h-8 rounded-full border px-3 text-sm transition-colors",
+                filtro === f.id ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:bg-muted")}>
+              {f.rotulo}
+            </button>
+          ))}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Select value={tipo} onValueChange={(v) => setTipo(v as TipoNumero)}>
+              <SelectTrigger className="h-8 w-44" aria-label="Tipo de número"><SelectValue /></SelectTrigger>
+              <SelectContent>{TIPOS_NUMERO.map((t) => <SelectItem key={t.id} value={t.id}>{t.id === "todos" ? "Todos os números" : t.rotulo}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={dono} onValueChange={setDono}>
+              <SelectTrigger className="h-8 w-44" aria-label="Responsável"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todos">Todas as pessoas</SelectItem>
+                {donos.map((d) => <SelectItem key={d} value={d}>{d}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
+              <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar contato" className="h-8 w-48 pl-8" aria-label="Buscar contato" />
+            </div>
+          </div>
+        </div>
+
+        {painel.isError ? (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            Não foi possível carregar as conversas: {(painel.error as Error).message}. Atualize a página; se continuar, avise o Raul.
+          </p>
+        ) : (
+          <div className="grid min-w-0 grid-cols-4 gap-3 overflow-x-auto pb-2" style={{ gridTemplateColumns: "repeat(4, minmax(240px, 1fr))" }}>
+            {COLUNAS.map((col) => {
+              const itens = porColuna[col.id];
+              return (
+                <section key={col.id} className={cn("flex min-w-0 flex-col rounded-lg border border-t-4 bg-muted/30", col.cor)}>
+                  <header className="flex items-start justify-between gap-2 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <h2 className="flex items-center gap-1.5 font-semibold"><col.icone className="h-4 w-4 shrink-0" />{col.titulo}</h2>
+                      <p className="truncate text-xs text-muted-foreground" title={col.sub}>{col.sub}</p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-background px-2 py-0.5 text-xs font-semibold tabular-nums">{painel.isLoading ? "…" : itens.length}</span>
+                  </header>
+                  <div className="flex max-h-[calc(100vh-320px)] min-h-[200px] flex-col gap-2 overflow-y-auto px-2 pb-2">
+                    {painel.isLoading
+                      ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-28 w-full" />)
+                      : itens.length === 0
+                        ? <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nenhuma conversa aqui com estes filtros.</p>
+                        : itens.slice(0, 150).map((c) => (
+                          <Cartao key={c.conversation_id} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)} />
+                        ))}
+                    {!painel.isLoading && itens.length > 150 && (
+                      <p className="px-2 py-2 text-center text-xs text-muted-foreground">Mostrando 150 de {itens.length}. Use os filtros para achar o resto.</p>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </AppLayout>
+  );
+}
+
+function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date; urgente: boolean; quente: boolean; dono: string }) {
+  const esperaMin = c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : null;
+  const tempo = esperaMin !== null ? `espera há ${tempoCurto(esperaMin)}` : tempoCurto(minutosDesde(c.ultima_em, agora));
+  const resumo = c.resumo || (c.objecao ? `Objeção: ${c.objecao}` : null);
+  return (
+    <Link to={`/conversas?conversa=${c.conversation_id}`}
+      className={cn("block rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors hover:border-primary/60",
+        urgente && "border-l-4 border-l-red-500")}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 truncate font-semibold" title={c.contato_nome}>{c.contato_nome}</span>
+        <span className={cn("shrink-0 text-xs tabular-nums", esperaMin !== null ? "font-medium text-amber-800" : "text-muted-foreground")}>{tempo}</span>
+      </div>
+      <p className="mt-1 line-clamp-2 text-muted-foreground">
+        <span className="font-medium text-foreground">{c.ultima_nossa ? "Nós: " : "Contato: "}</span>{c.ultima_texto || "—"}
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        {urgente && <span className="rounded-full bg-red-600 px-2 py-0.5 font-medium text-white">Urgente</span>}
+        {quente && <span className="rounded-full bg-orange-100 px-2 py-0.5 font-medium text-orange-800">Quente</span>}
+        {c.resultado && !quente && <span className="rounded-full bg-muted px-2 py-0.5">{RESULTADO[c.resultado] ?? c.resultado}</span>}
+        <span className="truncate text-muted-foreground" title={`${USO[c.uso ?? ""] ?? "Número"} final ${c.numero.slice(-4)}`}>
+          {dono} · {USO[c.uso ?? ""] ?? "Número"}
+        </span>
+      </div>
+      {resumo && <p className="mt-2 line-clamp-2 border-t pt-2 text-xs italic text-muted-foreground">{resumo}</p>}
+    </Link>
+  );
+}

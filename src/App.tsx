@@ -35,6 +35,7 @@ import NumerosWhatsApp from "./pages/NumerosWhatsApp";
 import NovaCampanhaAssistente from "./pages/NovaCampanhaAssistente";
 import Conversas from "./pages/Conversas";
 import TempoDeResposta from "./pages/TempoDeResposta";
+import PainelConversas from "./pages/PainelConversas";
 import DocumentosEmpresa from "./pages/DocumentosEmpresa";
 import Vagas from "./pages/Vagas";
 import Noticias from "./pages/Noticias";
@@ -137,6 +138,7 @@ const App = () => (
             <Route path="/vagas" element={<ProtectedRoute><Vagas /></ProtectedRoute>} />
             <Route path="/conversas" element={<ProtectedRoute><PermissionRoute modulo="disparos"><Conversas /></PermissionRoute></ProtectedRoute>} />
             <Route path="/tempo-de-resposta" element={<ProtectedRoute><PermissionRoute modulo="disparos"><TempoDeResposta /></PermissionRoute></ProtectedRoute>} />
+            <Route path="/painel-de-conversas" element={<ProtectedRoute><PermissionRoute modulo="disparos"><PainelConversas /></PermissionRoute></ProtectedRoute>} />
             <Route path="/prospeccao/nova" element={<ProtectedRoute><PermissionRoute modulo="disparos"><NovaCampanhaAssistente /></PermissionRoute></ProtectedRoute>} />
             <Route path="/numeros-whatsapp" element={<ProtectedRoute><PermissionRoute modulo="disparos"><NumerosWhatsApp /></PermissionRoute></ProtectedRoute>} />
             <Route path="/prospeccao/templates-whatsapp" element={<ProtectedRoute><PermissionRoute modulo="disparos"><WhatsAppTemplates /></PermissionRoute></ProtectedRoute>} />
