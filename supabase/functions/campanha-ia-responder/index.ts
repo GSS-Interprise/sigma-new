@@ -130,7 +130,7 @@ serve(async (req) => {
     // linha mais recente fazia campanha pausada/manual esconder uma IA ativa.
     const { data: campLeadCandidates } = await supabase.from("campanha_leads")
       .select(
-        "id, campanha_id, status, humano_assumiu, aguarda_resposta_humana, historico_conversa, conversa_id, campanha:campanha_id(id, nome, status, briefing_ia, responsaveis, tipo_envio, whatsapp_provider)",
+        "id, campanha_id, status, humano_assumiu, aguarda_resposta_humana, historico_conversa, conversa_id, campanha:campanha_id(id, nome, status, briefing_ia, responsaveis, tipo_envio, whatsapp_provider, ia_modo)",
       )
       .eq("lead_id", lead.id).in("status", [
         "contatado",
@@ -830,6 +830,25 @@ serve(async (req) => {
     // Resolve chip_id pelo instance_name (1x). Helper anti-ban faz pre_send_check
     // com origem='resposta_ia' que tem rate-limit mais permissivo (10/min, 30/h)
     // e delay=0 (edge controla typing/sleep como antes pra parecer humano).
+    // Modo rascunho (01/12/2026, docs/arquitetura/responder-pelo-claude.md §3d): a IA escreve e NÃO envia. A resposta
+    // vira a sugestão da conversa (Painel de conversas, Conversas e Claude dos sócios); a pessoa aprova ou edita, e a
+    // rotina conversas-sugestoes-auto manda sozinha depois de ia_rascunho_espera_min, se a campanha definir.
+    if (
+      messages.length > 0 && conversation_id &&
+      String(campanha?.whatsapp_provider) === "chakra" && campanha?.ia_modo === "rascunho"
+    ) {
+      await supabase.from("conversa_sugestoes").insert({
+        conversation_id, user_id: null, tipo: "ia_campanha", texto_sugerido: messages.join("\n\n"),
+        modelo_ia: "campanha-ia-responder", automatica: true, campanha_lead_id: campLead.id,
+      });
+      const rascunhoResult = { ok: true, reason: "rascunho_para_aprovar", mensagens: messages.length };
+      if (claimedMessageId) {
+        await supabase.from("campanha_ia_processed_messages").update({
+          status: "completed", completed_at: new Date().toISOString(), result: rascunhoResult, updated_at: new Date().toISOString(),
+        }).eq("msg_id", claimedMessageId);
+      }
+      return json(rascunhoResult);
+    }
     if (
       messages.length > 0 &&
       String(campanha?.whatsapp_provider) === "chakra" &&

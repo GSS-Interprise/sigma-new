@@ -276,7 +276,8 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const [texto, setTexto] = useState("");
   const caixaRef = useRef<HTMLTextAreaElement | null>(null);
   // Sugestão que está na caixa: no envio, a medição compara o texto enviado com o sugerido (conversa_sugestoes).
-  const [sugestao, setSugestao] = useState<{ id: string | null; texto: string } | null>(null);
+  // rascunhoIa: o texto é o rascunho da IA da campanha (modo rascunho); enviá-lo não tira a IA da conversa
+  const [sugestao, setSugestao] = useState<{ id: string | null; texto: string; rascunhoIa?: boolean } | null>(null);
   const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null } | null>(null);
   const [modeloAberto, setModeloAberto] = useState(false);
   // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
@@ -286,9 +287,9 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, sent_at")
       .eq("id", sugestaoInicial).eq("conversation_id", conversa.id).maybeSingle()
       .then(({ data }: { data: { id: string; texto_sugerido: string; tipo: string; sent_at: string | null } | null }) => {
-        if (!vivo || !data || data.tipo !== "texto" || data.sent_at) return;
+        if (!vivo || !data || !["texto", "ia_campanha"].includes(data.tipo) || data.sent_at) return;
         setTexto(data.texto_sugerido);
-        setSugestao({ id: data.id, texto: data.texto_sugerido });
+        setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha" });
       });
     return () => { vivo = false; };
   }, [sugestaoInicial, conversa.id]);
@@ -312,7 +313,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
 
   const posEnvio = async () => {
     // Quem responde pela tela assume a conversa: a IA da campanha para de falar com esse médico.
-    if (!minha) await (supabase as any).rpc("conversa_assumir", { p_conversation_id: conversa.id });
+    if (!minha && !sugestao?.rascunhoIa) await (supabase as any).rpc("conversa_assumir", { p_conversation_id: conversa.id });
     qc.invalidateQueries({ queryKey: ["conversas-mensagens", conversa.id] });
     qc.invalidateQueries({ queryKey: ["conversas-lista"] });
   };

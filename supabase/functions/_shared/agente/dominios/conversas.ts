@@ -521,7 +521,7 @@ async function prepararResposta(ctx: Ctx, a: Record<string, unknown>): Promise<R
   let editado = false;
   if (a.sugestao_id) {
     const { data: sg } = await ctx.svc.from("conversa_sugestoes").select("id, conversation_id, tipo, texto_sugerido, sent_at").eq("id", String(a.sugestao_id)).maybeSingle();
-    if (!sg || sg.conversation_id !== c.id || sg.tipo !== "texto") throw new ErroFerramenta("sugestão não encontrada para esta conversa");
+    if (!sg || sg.conversation_id !== c.id || !["texto", "ia_campanha"].includes(sg.tipo)) throw new ErroFerramenta("sugestão não encontrada para esta conversa");
     if (sg.sent_at) throw new ErroFerramenta("esta sugestão já foi enviada");
     sugestaoId = sg.id;
     editado = !!texto && texto !== sg.texto_sugerido.trim();
@@ -641,10 +641,13 @@ async function enviar(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> 
     await ctx.svc.from("conversa_sugestoes").update({ texto_enviado: env.texto, enviado_sem_edicao: !env.editado, sent_at: enviadoEm, user_id: ctx.userId })
       .eq("id", env.sugestao_id).is("sent_at", null);
   }
-  // quem respondeu assume a conversa: a IA da campanha para com este lead
-  await ctx.svc.rpc("conversa_assumir_por", { p_conversation_id: env.conversation_id, p_user: ctx.userId });
+  // quem respondeu assume a conversa e a IA da campanha para — exceto ao aprovar o rascunho da própria IA (modo
+  // rascunho): aí a IA segue na conversa
+  const { data: sgTipo } = env.sugestao_id ? await ctx.svc.from("conversa_sugestoes").select("tipo").eq("id", env.sugestao_id).maybeSingle() : { data: null };
+  const rascunhoIa = sgTipo?.tipo === "ia_campanha";
+  if (!rascunhoIa) await ctx.svc.rpc("conversa_assumir_por", { p_conversation_id: env.conversation_id, p_user: ctx.userId });
   return {
-    resumo: `**Enviado** pelo número ${c.numero} para **${c.contato}**, às ${quando(enviadoEm)}. Ficou registrado como enviado pelo seu Claude, e a conversa passou a ser sua (a IA da campanha para com este contato).`,
+    resumo: `**Enviado** pelo número ${c.numero} para **${c.contato}**, às ${quando(enviadoEm)}. Ficou registrado como enviado pelo seu Claude${rascunhoIa ? "; era o rascunho da IA da campanha, que segue na conversa." : ", e a conversa passou a ser sua (a IA da campanha para com este contato)."}`,
     dados: { envio: env.id, status: "enviado" },
     totais: { enviado: 1 },
     fonte: { nome: "Sigma (envio pelo Claude)", atualizado_em: enviadoEm },

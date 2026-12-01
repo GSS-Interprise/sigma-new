@@ -73,6 +73,9 @@ export function ConfigurarCampanhaDialog({ open, onOpenChange, campanhaId }: Pro
   const [tab, setTab] = useState("disparo");
   // Quem conversa depois do 1º contato e quem recebe o aviso no WhatsApp (mesma escolha do assistente, 13/11).
   const [modoConversa, setModoConversa] = useState<ModoConversa | null>(null);
+  // Modo rascunho (01/12/2026): a IA escreve e a equipe aprova; sem aprovação em N min, sai sozinha (vazio = nunca)
+  const [iaModo, setIaModo] = useState<"automatico" | "rascunho">("automatico");
+  const [iaEspera, setIaEspera] = useState("");
   const [alertaDestinos, setAlertaDestinos] = useState<Destino[]>([]);
 
   // State editável
@@ -168,6 +171,8 @@ export function ConfigurarCampanhaDialog({ open, onOpenChange, campanhaId }: Pro
     setOfficialTemplateVariables(legacyTwilio ? {} : officialConfig.official_template_variables || {});
     setResponsavelId(campanha.responsavel_id || null);
     setModoConversa(campanha.tipo_envio === "manual" ? "manual" : "ia");
+    setIaModo((campanha as any).ia_modo === "rascunho" ? "rascunho" : "automatico");
+    setIaEspera((campanha as any).ia_rascunho_espera_min ? String((campanha as any).ia_rascunho_espera_min) : "");
     setAlertaDestinos(Array.isArray((campanha as any).alerta_destinos) ? (campanha as any).alerta_destinos : []);
     const briefing = (campanha.briefing_ia || {}) as Record<string, unknown>;
     setHandoffNome(String(briefing.handoff_nome || ""));
@@ -378,6 +383,8 @@ export function ConfigurarCampanhaDialog({ open, onOpenChange, campanhaId }: Pro
           official_template_variables: whatsappProvider !== "evolution" ? officialTemplateVariables : {},
           responsavel_id: responsavelId,
           tipo_envio: modoConversa === "manual" ? "manual" : "ia",
+          ia_modo: iaModo,
+          ia_rascunho_espera_min: iaModo === "rascunho" && Number(iaEspera) >= 1 ? Math.min(1440, Math.round(Number(iaEspera))) : null,
           alerta_destinos: alertaDestinos,
         } as never)
         .eq("id", campanhaId);
@@ -864,6 +871,27 @@ export function ConfigurarCampanhaDialog({ open, onOpenChange, campanhaId }: Pro
                 <section className="space-y-2 rounded-lg border p-3" aria-label="Conversa e avisos">
                   <h4 className="text-sm font-semibold">Conversa e avisos no WhatsApp</h4>
                   <PassoConversa modo={modoConversa} onModo={setModoConversa} destinos={alertaDestinos} onDestinos={setAlertaDestinos} preencherGerais={false} />
+                  {modoConversa === "ia" && (
+                    <div className="space-y-2 rounded-lg border p-3">
+                      <p className="text-sm font-medium">Como a IA responde</p>
+                      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Como a IA responde">
+                        {([["automatico", "Envia sozinha", "A IA responde o médico na hora."], ["rascunho", "Escreve, a equipe aprova", "A resposta aparece como sugestão no Painel de conversas e no Claude; alguém aprova ou edita e envia."]] as const).map(([v, t, d]) => (
+                          <button key={v} type="button" role="radio" aria-checked={iaModo === v} onClick={() => setIaModo(v)}
+                            className={`rounded-lg border p-3 text-left text-sm transition-colors ${iaModo === v ? "border-primary ring-1 ring-primary" : "hover:bg-muted/50"}`}>
+                            <span className="font-medium">{t}</span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">{d}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {iaModo === "rascunho" && (
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          <Label htmlFor="ia-espera">Sem aprovação, enviar sozinha depois de</Label>
+                          <Input id="ia-espera" type="number" min={1} max={1440} className="h-8 w-20" value={iaEspera} onChange={(e) => setIaEspera(e.target.value)} placeholder="nunca" />
+                          <span className="text-muted-foreground">minutos (vazio = só envia com aprovação)</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {modoConversa === "manual" && whatsappProvider === "evolution" && (
                     <p className="text-xs text-amber-700">Campanha pelo chip (Evolution): o 1º contato continua à mão. Só pela API oficial ele sai sozinho.</p>
                   )}

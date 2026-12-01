@@ -125,9 +125,14 @@ Hoje a IA responde em segundos, sem rascunho para alguém editar. Proposta em du
 3. **T3 (feita, 01/12):** `conversas_preparar_resposta` e `conversas_enviar` (código de 6 caracteres, 10 min, uso
    único, preso ao usuário e ao token; recusa se o contato escreveu depois da prévia ou se a janela fechou; quem envia
    assume a conversa). Testado sem enviar (sem liberação, prévia, código errado) e primeiro envio real em 01/12 12:38, para o Raul: autor, origem claude_mcp e "humano assumiu" conferidos.
-4. **T4:** rastro na tela ("enviada pelo Claude de ...") em Conversas e no painel.
-5. **T5:** `equipe_avisar` com o limite por hora.
-6. **T6:** `ia_modo = rascunho` na campanha, com a IA gravando rascunho em vez de enviar, e o rascunho como sugestão.
+4. **T4 (feita, 01/12):** o balão em Conversas mostra "Enviada pelo Claude de fulano".
+5. **T5 (feita, 01/12):** `conversas_preparar_aviso` + `conversas_enviar` (mesmas duas etapas), lista `agente_equipe_avisos`
+   (nasce vazia; telefone do cadastro como reserva), 20 por hora; modelo `gss_pedido_equipe_v1` em análise na Meta, com reserva
+   no `gss_atendimento_espera_v1`. Teste real para o Raul ok.
+6. **T6 (feita, 01/12):** `campanhas.ia_modo` (automatico | rascunho) e `ia_rascunho_espera_min` na tela de configurar a
+   campanha; a IA grava o rascunho como sugestão (tipo `ia_campanha`), e aprovar o rascunho não tira a IA da conversa;
+   `campanha_rascunhos_vencidos` + `conversas-sugestoes-auto` mandam o que passou da espera. Nenhuma campanha ligada ainda
+   (falta a GSS escolher) e sem teste ponta a ponta com médico.
 7. **T7:** guia do domínio para o Claude (o roteiro de status no formato do Heron) e o vídeo curto para os sócios.
 
 ## 7. Decisões que faltam (GSS)

@@ -30,5 +30,19 @@ Deno.serve(async (req) => {
     }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
     feitas.push({ conversa: c.conversation_id, motor: r.motor ?? null, ok: !!r.texto, erro: r.error ?? (r.pulado ? "janela fechada" : null) });
   }
-  return json({ ok: true, feitas });
+  // Modo rascunho da IA da campanha: o que ninguém aprovou dentro da espera da campanha sai como está, pela IA.
+  const { data: vencidos } = await svc.rpc("campanha_rascunhos_vencidos", { p_limite: 10 });
+  const rascunhos: any[] = [];
+  for (const v of (vencidos ?? []) as any[]) {
+    const r = await fetch(`${url}/functions/v1/whatsapp-oficial-send`, {
+      method: "POST", headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: v.conversation_id, body: v.texto }),
+    }).then((x) => x.json()).catch((e) => ({ ok: false, error: String(e) }));
+    if (r?.ok) {
+      await svc.from("conversa_sugestoes").update({ sent_at: new Date().toISOString(), texto_enviado: v.texto, enviado_sem_edicao: true })
+        .eq("id", v.sugestao_id).is("sent_at", null);
+    }
+    rascunhos.push({ sugestao: v.sugestao_id, ok: !!r?.ok, erro: r?.ok ? null : r?.error ?? null });
+  }
+  return json({ ok: true, feitas, rascunhos });
 });
