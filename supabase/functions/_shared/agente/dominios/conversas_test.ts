@@ -38,6 +38,8 @@ Deno.test("números: filtro por uso, nome, final e responsável; uso inválido �
 
 Deno.test("texto: áudio não é transcrito, mídia leva legenda, uma linha e corte em 600", () => {
   assertEquals(textoMensagem("audio", "[Mensagem de voz]"), "[áudio]");
+  assertEquals(textoMensagem("audio", "[audio]", null, "Pode mandar\n os detalhes"), "[áudio] (transcrição) Pode mandar os detalhes");
+  assertEquals(textoMensagem("audio", null, null, "[sem fala]"), "[áudio]");
   assertEquals(textoMensagem("image", "[Imagem]", "escala de dezembro"), "[Imagem] escala de dezembro");
   assertEquals(textoMensagem("image", "", null), "[imagem]");
   assertEquals(textoMensagem("document", "[Documento: nf.pdf]"), "[Documento: nf.pdf]");

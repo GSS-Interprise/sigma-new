@@ -47,7 +47,13 @@ Deno.serve(async (req) => {
         return { id: m.id, ok: false, erro: e instanceof Error ? e.message : String(e) };
       }
     }
-    return { id: m.id, ok: !!(await transcreverEGravar(svc, m)) };
+    const ok = !!(await transcreverEGravar(svc, m));
+    // Sugestão gerada antes da transcrição foi escrita sem ouvir o áudio ("não consegui ouvir"): apaga a que ninguém
+    // enviou, e o cron conversas-sugestoes-auto (ou a tela, ao abrir) gera outra já com o texto do áudio.
+    if (ok && m.conversation_id) {
+      await svc.from("conversa_sugestoes").delete().eq("conversation_id", m.conversation_id).is("sent_at", null).eq("tipo", "texto");
+    }
+    return { id: m.id, ok };
   }));
   return json({ ok: true, feitas });
 });
