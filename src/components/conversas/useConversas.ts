@@ -90,7 +90,16 @@ export function useListaConversas(instanceIds: string[], filtro: FiltroConversa,
           .or(digitos.length >= 4 ? `contact_phone.ilike.%${digitos}%,contact_name.ilike.%${termo}%` : `contact_name.ilike.%${termo}%`)
           .limit(200);
         if (erroContatos) throw erroContatos;
-        contatoIds = (contatos || []).map((c) => c.id);
+        // Também pelo nome do médico no cadastro (01/12): a lista mostra o nome do lead, mas o contato do WhatsApp pode
+        // estar salvo com outro nome ("Gratidão💎" era a Dra. Maria Gerislania) e a busca não achava.
+        const { data: porLead, error: erroLead } = digitos.length >= 4 ? { data: [], error: null } : await supabase
+          .from("sigzap_conversations")
+          .select("contact_id, lead:leads!inner(nome)")
+          .in("instance_id", instanceIds)
+          .ilike("lead.nome", `%${termo}%`)
+          .limit(200);
+        if (erroLead) throw erroLead;
+        contatoIds = [...new Set([...(contatos || []).map((c) => c.id), ...((porLead || []) as { contact_id: string }[]).map((c) => c.contact_id)])];
         if (contatoIds.length === 0) return [] as ConversaItem[];
       }
       const colunas = "id, instance_id, lead_id, last_message_text, last_message_at, unread_count, assigned_user_id, service_window_expires_at, contact:sigzap_contacts(contact_name, contact_phone, profile_picture_url), lead:leads(nome)";
