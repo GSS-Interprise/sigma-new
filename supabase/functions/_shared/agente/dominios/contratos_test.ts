@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { acharContratos, acharItens, contratos, expandirConsulta, linhaContrato, pendente, reais, situacao } from "./contratos.ts";
+import { acharContratos, acharItens, contratos, expandirConsulta, janelaDoTrecho, linhaContrato, pendente, reais, situacao } from "./contratos.ts";
 import { validarRegistro } from "../registro.ts";
 
 const hoje = "2026-11-22";
@@ -66,4 +66,13 @@ Deno.test("cláusulas: a pergunta do Maikon ganha os termos do contrato (cobran�
   const q = expandirConsulta("Braço do Norte: o particular no pronto-socorro é nosso ou do hospital?");
   assertEquals(q.includes("cobrança direta paciente"), true);
   assertEquals(expandirConsulta("seguro responsabilidade civil"), "seguro responsabilidade civil");
+});
+
+Deno.test("janela do trecho: mostra a cláusula que casa com a consulta, mesmo depois do caractere 900", () => {
+  const antes = "7.25. Adequação às Políticas Administrativas: o profissional deverá observar as políticas. ".repeat(12);
+  const clausula = "7.27. Proibição de Cobrança Direta aos Pacientes: a CONTRATADA e seus profissionais estão expressamente proibidos de realizar qualquer cobrança adicional e direta aos pacientes.";
+  const j = janelaDoTrecho(antes + clausula, expandirConsulta("o particular no PS é nosso ou do hospital?"));
+  assertEquals(j.includes("estão expressamente proibidos de realizar qualquer cobrança adicional"), true);
+  assertEquals(j.startsWith("…"), true);
+  assertEquals(janelaDoTrecho("curto", "qualquer"), "curto");
 });

@@ -19,6 +19,8 @@ async function cnes(caminho: string) {
     headers: { "User-Agent": "Mozilla/5.0", Referer: "https://cnes.datasus.gov.br/", Accept: "application/json" },
     signal: AbortSignal.timeout(25_000),
   });
+  // 404 = o CNES não achou ninguém com aquele nome/CNS: é "não encontrado", não erro (a rotina voltava todo dia).
+  if (r.status === 404) return null;
   if (!r.ok) throw new Error(`cnes_${r.status}`);
   const texto = await r.text();
   return texto ? JSON.parse(texto) : null;
@@ -31,27 +33,16 @@ const vinculo = (v: any) => ({
   natureza: v.dsNatJur,
 });
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
-  const url = Deno.env.get("SUPABASE_URL")!;
-  const auth = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-  const { data: { user } } = auth ? await createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!).auth.getUser(auth) : { data: { user: null } };
-  if (!user) return json({ ok: false, error: "sem_permissao" }, 401);
-
-  const svc = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const body = await req.json().catch(() => ({}));
-  const leadId = String(body.lead_id || "");
-  const cnsEscolhido = String(body.cns || "").replace(/\D/g, "");
-  if (!leadId) return json({ ok: false, error: "lead_id" }, 400);
-
+// Consulta um médico e grava. porUsuario = quem clicou na ficha; null na rotina.
+async function consultar(svc: any, leadId: string, cnsEscolhido: string, porUsuario: string | null) {
   const { data: lead } = await svc.from("leads").select("nome, crm, uf").eq("id", leadId).maybeSingle();
-  if (!lead?.nome) return json({ ok: false, error: "lead_nao_encontrado" }, 404);
+  if (!lead?.nome) return { ok: false, status: 404, error: "lead_nao_encontrado" };
   const uf = String(String(lead.crm || "").split("/")[1] || lead.uf || "").toUpperCase();
 
   const gravar = async (linha: Record<string, unknown>) => {
     const { error } = await svc.from("medico_cnes").upsert({
       lead_id: leadId, cns: null, nome_cnes: null, competencia: null, vinculos: [], candidatos: [], erro: null,
-      ...linha, consultado_em: new Date().toISOString(), consultado_por: user.id,
+      ...linha, consultado_em: new Date().toISOString(), consultado_por: porUsuario,
     });
     if (error) throw error;
   };
@@ -63,7 +54,7 @@ serve(async (req) => {
 
     if (lista.length === 0) {
       await gravar({ status: "nao_encontrado" });
-      return json({ ok: true, status: "nao_encontrado" });
+      return { ok: true, status: "nao_encontrado" };
     }
 
     const detalhes: Detalhe[] = [];
@@ -75,11 +66,13 @@ serve(async (req) => {
 
     if (escolhido) {
       const vinculos = (escolhido.vinculos || []).map(vinculo);
-      await gravar({
-        status: "ok", cns: escolhido.cns, nome_cnes: escolhido.nome,
-        competencia: String(escolhido.cmptAtual || "").replace(/^[-\s]*Competência\s*/i, "") || null, vinculos,
-      });
-      return json({ ok: true, status: "ok", vinculos: vinculos.length });
+      const competencia = String(escolhido.cmptAtual || "").replace(/^[-\s]*Competência\s*/i, "") || null;
+      await gravar({ status: "ok", cns: escolhido.cns, nome_cnes: escolhido.nome, competencia, vinculos });
+      // Foto do mês (rotina de 01/12/2026): com ela o Sigma guarda onde o médico já trabalhou, não só onde está hoje.
+      if (competencia) {
+        await svc.from("medico_cnes_historico").upsert({ lead_id: leadId, competencia, vinculos, gravado_em: new Date().toISOString() });
+      }
+      return { ok: true, status: "ok", vinculos: vinculos.length };
     }
 
     const candidatos = (naUf.length > 1 ? naUf : detalhes).map((d) => ({
@@ -87,10 +80,43 @@ serve(async (req) => {
       locais: [...new Set((d.vinculos || []).map((v) => `${v.noMun}-${v.estado}`))].slice(0, 3),
     }));
     await gravar({ status: "ambiguo", candidatos });
-    return json({ ok: true, status: "ambiguo", candidatos: candidatos.length });
+    return { ok: true, status: "ambiguo", candidatos: candidatos.length };
   } catch (e) {
     const erro = e instanceof Error ? e.message : String(e);
     await gravar({ status: "erro", erro }).catch(() => {});
-    return json({ ok: false, error: erro }, 502);
+    return { ok: false, status: 502, error: erro };
   }
+}
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const chave = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const svc = createClient(url, chave);
+  const auth = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const body = await req.json().catch(() => ({}));
+
+  // Rotina (cron medico-cnes-rotina, de hora em hora, 01/12/2026): CNES de todo o corpo clínico, um mês de validade.
+  // Quem já tem CNS é consultado direto por ele; o resto, pelo nome, como no botão da ficha.
+  if (body.rotina) {
+    if (auth !== chave) {
+      const { error } = await createClient(url, auth, { auth: { persistSession: false } }).from("integracao_segredos").select("nome").limit(1);
+      if (error) return json({ ok: false, error: "so_a_rotina" }, 401);
+    }
+    const { data: fila, error } = await svc.rpc("medicos_cnes_para_atualizar", { p_limite: 10 });
+    if (error) return json({ ok: false, error: error.message }, 500);
+    const feitos: unknown[] = [];
+    for (const f of (fila || []) as { lead_id: string; cns: string | null }[]) {
+      feitos.push({ lead: f.lead_id, ...(await consultar(svc, f.lead_id, String(f.cns || "").replace(/\D/g, ""), null)) });
+    }
+    return json({ ok: true, feitos });
+  }
+
+  const { data: { user } } = auth ? await createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!).auth.getUser(auth) : { data: { user: null } };
+  if (!user) return json({ ok: false, error: "sem_permissao" }, 401);
+  const leadId = String(body.lead_id || "");
+  const cnsEscolhido = String(body.cns || "").replace(/\D/g, "");
+  if (!leadId) return json({ ok: false, error: "lead_id" }, 400);
+  const r = await consultar(svc, leadId, cnsEscolhido, user.id);
+  return json(r, r.ok ? 200 : (r as { status: number }).status);
 });

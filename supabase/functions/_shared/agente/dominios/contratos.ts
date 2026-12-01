@@ -236,6 +236,22 @@ export function expandirConsulta(pergunta: string): string {
 }
 type Trecho = { contrato_id: string; anexo_id: string; arquivo: string; pagina: number | null; trecho: string; relevancia: number };
 
+// O trecho guardado tem até 1.500 caracteres e a resposta mostra até 900: cortar do começo escondia a cláusula que
+// responde (01/12: a 7.27 de Braço do Norte fica depois do caractere 1.000, e a IA leu "Proibição d..."). Mostra a
+// janela que começa um pouco antes da primeira palavra da consulta que aparece no trecho.
+const PALAVRAS_VAZIAS = new Set(["para", "como", "qual", "quais", "nosso", "nossa", "dele", "dela", "hospital", "contrato", "sobre"]);
+export function janelaDoTrecho(texto: string, consulta: string, max = 900, antes = 200): string {
+  const t = texto.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const base = semAcento(t).toLowerCase();
+  const termos = [...new Set(semAcento(consulta).toLowerCase().split(/[^a-z0-9]+/))]
+    .filter((x) => x.length >= 5 && !PALAVRAS_VAZIAS.has(x)).map((x) => x.slice(0, 7));
+  const posicoes = termos.map((x) => base.indexOf(x)).filter((i) => i >= 0);
+  if (!posicoes.length) return t.slice(0, max) + "…";
+  const ini = Math.max(0, Math.min(Math.min(...posicoes) - antes, t.length - max));
+  return (ini > 0 ? "…" : "") + t.slice(ini, ini + max) + (ini + max < t.length ? "…" : "");
+}
+
 async function clausulas(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
   const pergunta = String(a.pergunta ?? "").trim();
   if (pergunta.length < 3) throw new ErroFerramenta("informe o assunto da cláusula (ex.: atendimento particular no pronto-socorro)");
@@ -272,7 +288,7 @@ async function clausulas(ctx: Ctx, a: Record<string, unknown>): Promise<Resultad
   const corpo = ts.map((t) => {
     const c = porId.get(t.contrato_id);
     const onde = `${c ? nomeContrato(c) : "contrato"} · ${t.arquivo.replace(/\s+/g, " ").trim()}${t.pagina ? `, pág. ${t.pagina}` : ""}`;
-    return `- **${onde}**\n  > ${t.trecho.replace(/\s+/g, " ").trim().slice(0, 900)}`;
+    return `- **${onde}**\n  > ${janelaDoTrecho(t.trecho, expandirConsulta(pergunta))}`;
   }).join("\n");
   return {
     resumo: `**${ts.length} ${ts.length === 1 ? "trecho" : "trechos"} dos contratos**${alvo} ${ts.length === 1 ? "fala" : "falam"} de "${pergunta}", do mais ao menos relevante.`,
