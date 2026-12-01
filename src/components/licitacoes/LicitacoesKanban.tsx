@@ -104,7 +104,7 @@ const TAG_COLOR_MAP: { [key: string]: string } = {
 // NOTA: 'objeto' e 'observacoes' permanecem fora do select inicial por performance.
 // 'objeto_contrato' precisa ficar no select base porque é usado na validação de conversão para contrato.
 const LICITACOES_KANBAN_SELECT =
-  'id,created_at,updated_at,numero_edital,orgao,cnpj_orgao,valor_estimado,data_abertura,data_limite,data_disputa,status,responsavel_id,municipio_uf,tipo_modalidade,subtipo_modalidade,etiquetas,titulo,prioridade,tipo_licitacao,servicos_contrato,objeto_contrato,check_conversao_1,check_conversao_2,check_conversao_3,dados_customizados,card_gemeo_id,arquivado_em,fase_invertida,empresa' as const;
+  'id,created_at,updated_at,numero_edital,orgao,cnpj_orgao,valor_estimado,data_abertura,data_limite,data_disputa,status,responsavel_id,municipio_uf,tipo_modalidade,subtipo_modalidade,etiquetas,titulo,prioridade,tipo_licitacao,servicos_contrato,objeto_contrato,check_conversao_1,check_conversao_2,check_conversao_3,dados_customizados,card_gemeo_id,arquivado_em,fase_invertida,empresa,analise_dados' as const;
 
 // Colunas pesadas carregadas sob demanda ao clicar no card
 const LICITACOES_HEAVY_COLUMNS = 'objeto,decorrencia_analise,deliberacao,objeto_contrato,observacoes' as const;
@@ -140,6 +140,27 @@ const isLicitacaoValidaParaMover = (licitacao: LicitacaoWithResponsavel): { vali
   
   return { valido: true };
 };
+
+/**
+ * Indicadores do topo do quadro (01/12/2026): o mesmo recorte da RPC licitacoes_indicadores, aplicado na consulta.
+ * A análise automática do edital grava licitacoes.analise_dados (forma, datas) e licitacoes.analise_em.
+ */
+export type Indicador = 'disputa_semana' | 'disputa_3_dias' | 'sem_analise' | 'presenciais' | 'esclarecimento_vencendo' | 'sem_responsavel';
+function filtroIndicador(query: any, filters: any) {
+  const ind = filters?.indicador as Indicador | undefined;
+  if (!ind) return query;
+  const agora = new Date();
+  const futuro = `data_disputa.is.null,data_disputa.gte.${agora.toISOString()}`;
+  const dia = (d: number) => new Date(agora.getTime() + d * 864e5).toISOString().slice(0, 10);
+  if (ind === 'disputa_semana' || ind === 'disputa_3_dias') {
+    return query.gte('data_disputa', agora.toISOString()).lt('data_disputa', new Date(agora.getTime() + (ind === 'disputa_semana' ? 7 : 3) * 864e5).toISOString());
+  }
+  if (ind === 'sem_analise') return query.is('analise_em', null).or(futuro);
+  if (ind === 'presenciais') return query.eq('analise_dados->>forma', 'presencial').or(futuro);
+  if (ind === 'esclarecimento_vencendo') return query.gte('analise_dados->>data_esclarecimento', dia(0)).lte('analise_dados->>data_esclarecimento', dia(2));
+  if (ind === 'sem_responsavel') return query.is('responsavel_id', null).or(futuro);
+  return query;
+}
 
 /**
  * Filtro de prazo do quadro (T5): período (hoje, 7, 15, 30 dias) e tipo (disputa ou tipo de tarefa).
@@ -337,6 +358,7 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
       // a busca acha também os arquivados — o mesmo edital pode voltar meses depois
       if (!filters?.search) query = query.is('arquivado_em', null);
       if (prazo) query = prazo(query);
+      query = filtroIndicador(query, filters);
 
       // Apply filters
       if (filters?.search) {
@@ -451,6 +473,7 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
       if (!filters?.search) query = query.is('arquivado_em', null);
       const prazo = await filtroPrazo(filters);
       if (prazo) query = prazo(query);
+      query = filtroIndicador(query, filters);
 
       if (filters?.search) {
         query = query.or(`titulo.ilike.%${filters.search}%,numero_edital.ilike.%${filters.search}%,orgao.ilike.%${filters.search}%`);
@@ -503,6 +526,7 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
       if (!filters?.search) query = query.is('arquivado_em', null);
       const prazo = await filtroPrazo(filters);
       if (prazo) query = prazo(query);
+      query = filtroIndicador(query, filters);
 
       if (filters?.search) {
         query = query.or(`titulo.ilike.%${filters.search}%,numero_edital.ilike.%${filters.search}%,orgao.ilike.%${filters.search}%`);
@@ -1207,6 +1231,9 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
 
                         {/* Badge de Validação */}
 
+                        {/* Prazo perto (01/12): calculado pela data, nunca gravado como etiqueta (ficaria velho) */}
+                        <SeloPrazo dataDisputa={licitacao.data_disputa} dados={(licitacao as any).analise_dados} />
+
                         {/* Etiquetas */}
                         {licitacao.etiquetas && licitacao.etiquetas.length > 0 && (
                           <div className="flex flex-wrap gap-1">
@@ -1396,5 +1423,22 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
         onCancel={handleDescarteCancel}
       />
     </>
+  );
+}
+
+/** Selo do prazo de esclarecimento em até 2 dias (data lida pela análise do edital). A disputa já tem o selo de dias do card. */
+function SeloPrazo({ dados }: { dataDisputa?: string | null; dados?: { data_esclarecimento?: string | null } | null }) {
+  const agora = Date.now();
+  const selos: string[] = [];
+  const esc = dados?.data_esclarecimento;
+  if (esc && /^\d{4}-\d{2}-\d{2}/.test(esc)) {
+    const dias = (new Date(`${esc}T23:59:00-03:00`).getTime() - agora) / 864e5;
+    if (dias >= 0 && dias <= 2) selos.push(`Esclarecimento até ${esc.slice(8, 10)}/${esc.slice(5, 7)}`);
+  }
+  if (!selos.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1">
+      {selos.map((s) => <span key={s} className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-medium text-white">{s}</span>)}
+    </div>
   );
 }

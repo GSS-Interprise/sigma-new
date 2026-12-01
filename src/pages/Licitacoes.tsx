@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { LicitacoesIndicadores } from "@/components/licitacoes/LicitacoesIndicadores";
+import type { Indicador } from "@/components/licitacoes/LicitacoesKanban";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { LicitacoesKanban } from "@/components/licitacoes/LicitacoesKanban";
 import { Button } from "@/components/ui/button";
@@ -47,6 +49,8 @@ export default function Licitacoes({ board = 'effecti' }: LicitacoesProps = {}) 
   const [syncLoading, setSyncLoading] = useState(false);
   const [selectedLicitacao, setSelectedLicitacao] = useState<any>(null);
   const [filters, setFilters] = useState<any>({});
+  // Indicador do topo (01/12): separado dos filtros da barra, que trocam o objeto inteiro a cada mudança
+  const [indicador, setIndicador] = useState<Indicador | null>(null);
   const [isNewEdital, setIsNewEdital] = useState(false);
   const [kanbanHasMore, setKanbanHasMore] = useState(false);
   const [kanbanLoadMore, setKanbanLoadMore] = useState<(() => void) | null>(null);
@@ -381,6 +385,9 @@ export default function Licitacoes({ board = 'effecti' }: LicitacoesProps = {}) 
   return (
     <AppLayout headerActions={headerActions}>
       <div className="p-4 flex-1 min-h-0 flex flex-col">
+        {!ehRobo && (
+          <LicitacoesIndicadores empresa={quadroAges ? "AGES" : (filters?.tipoLicitacao || "GSS")} ativo={indicador} onChange={setIndicador} />
+        )}
         <div className="flex-1 min-h-0 overflow-hidden">
           {columnsLoading ? (
             <div className="flex items-center justify-center py-12">
@@ -393,7 +400,7 @@ export default function Licitacoes({ board = 'effecti' }: LicitacoesProps = {}) 
               colunasEditaveis={podeEditarColunas}
               onCardClick={handleViewLicitacao}
               onCardDoubleClick={handleQuickEdit}
-              filters={filters}
+              filters={indicador ? { ...filters, indicador } : filters}
               onHasMoreChange={(hasMore, loadMore) => {
                 setKanbanHasMore(hasMore);
                 setKanbanLoadMore(() => loadMore);
