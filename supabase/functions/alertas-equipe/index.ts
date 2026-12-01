@@ -32,6 +32,13 @@ const dig = (v: unknown) => String(v ?? "").replace(/\D/g, "");
 
 // Sem acento: modelos acentuados desta conta já foram recusados pela Meta.
 const MODELOS = [
+  // Pedido para a equipe feito pelo Claude dos sócios (01/12/2026, conversas_enviar com tipo aviso_equipe).
+  {
+    nome: "gss_pedido_equipe_v1",
+    corpo: "Pedido de {{1}} pelo Sigma - {{2}}: {{3}}. Abra a conversa no Sigma pelo botao.",
+    exemplo: ["Heron", "Dra. Maria Silva", "ajustar a reserva para 04/01 e passar o valor hoje"],
+    botao: { type: "URL", text: "Abrir conversa", url: `${SIGMA}/conversas?conversa={{1}}`, example: [`${SIGMA}/conversas?conversa=3f2a9c1e`] },
+  },
   {
     nome: "gss_medico_quente_v1",
     corpo: "Medico quer fechar - {{1}} ({{2}}), campanha {{3}}: {{4}}. Abra a conversa no Sigma pelo botao e fale com ele hoje.",
@@ -418,6 +425,22 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({}));
   const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   try {
+    // Pedido para a equipe (Claude dos sócios): modelo próprio; enquanto a Meta não aprovar, o de atendimento.
+    if (body.acao === "pedido_equipe") {
+      const fone = String(body.fone || "").replace(/\D/g, "");
+      if (!/^55\d{10,11}$/.test(fone)) return json({ ok: false, error: "telefone inválido" }, 400);
+      const sender = await remetente(admin);
+      const de = String(body.de || "a equipe").slice(0, 40), contato = String(body.contato || "contato").slice(0, 60);
+      const texto = String(body.texto || "").replace(/\s+/g, " ").trim().slice(0, 300);
+      const conversa = String(body.conversa_id || "");
+      let wamid: string | null = null, modelo = "gss_pedido_equipe_v1", erro = "";
+      try { wamid = await enviar(sender, fone, modelo, [de, contato, texto], conversa || "0"); } catch (e) { erro = String((e as Error).message); }
+      if (!wamid) {
+        modelo = "gss_atendimento_espera_v1";
+        try { wamid = await enviar(sender, fone, modelo, [`Pedido de ${de} sobre ${contato}`, texto]); } catch (e) { erro = String((e as Error).message); }
+      }
+      return json(wamid ? { ok: true, wamid, modelo } : { ok: false, error: erro || "a Meta não aceitou o aviso" }, wamid ? 200 : 502);
+    }
     if (body.acao === "quente") return json({ ok: true, ...(await quente(admin, String(body.campanha_lead_id || ""), String(body.resumo || ""), !!body.forcar)) });
     if (body.acao === "respondeu") return json({ ok: true, ...(await respondeu(admin, String(body.campanha_lead_id || ""), String(body.texto || ""), !!body.forcar)) });
     if (body.acao === "resumo") return json({ ok: true, ...(await resumoDiario(admin, !!body.forcar)) });

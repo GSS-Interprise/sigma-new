@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { casarNumeros, conversas, filtrarNumeros, gerarCodigo, grupoPendente, hashCodigo, janelaAberta, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
+import { casarNumeros, conversas, filtrarNumeros, escolherPessoa, gerarCodigo, grupoPendente, hashCodigo, janelaAberta, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
 import { ErroFerramenta } from "../tipos.ts";
 import { validarRegistro } from "../registro.ts";
 
@@ -120,4 +120,12 @@ Deno.test("janelaAberta: 24 h da última fala ou a data da Meta, com 2 min de fo
   assertEquals(janelaAberta(null, "2026-11-30T11:59:00Z", agora), false);
   assertEquals(janelaAberta("2026-12-01T12:01:00Z", null, agora), false);
   assertEquals(janelaAberta("2026-12-01T13:00:00Z", null, agora), true);
+});
+
+Deno.test("escolherPessoa: nome exato primeiro, depois começo de palavra, sem acento", () => {
+  const l = [{ nome: "Kauany Souza", fone: "5547999990001" }, { nome: "Josiane Lima", fone: "5547999990002" }, { nome: "Josi", fone: "5547999990003" }];
+  assertEquals(escolherPessoa(l, "kauany").map((p) => p.nome), ["Kauany Souza"]);
+  assertEquals(escolherPessoa(l, "Josi").map((p) => p.nome), ["Josi"]);
+  assertEquals(escolherPessoa(l, "jos").length, 2);
+  assertEquals(escolherPessoa(l, "").length, 0);
 });

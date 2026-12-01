@@ -31,6 +31,9 @@ export type ConversaItem = {
 export type Mensagem = {
   id: string;
   from_me: boolean;
+  /** quem enviou pela tela ou pelo Claude; origem "claude_mcp" = enviada pelo Claude dos sócios (01/12/2026) */
+  sent_by_user_id?: string | null;
+  origem?: string | null;
   message_text: string | null;
   message_type: string | null;
   message_status: string | null;
@@ -125,7 +128,7 @@ export function useMensagens(conversaId: string | null) {
     queryFn: async ({ pageParam }) => {
       let q = supabase
         .from("sigzap_messages")
-        .select("id, from_me, message_text, message_type, message_status, media_url, media_mime_type, media_filename, media_caption, quoted_message_text, provider_error_message, sent_at")
+        .select("id, from_me, message_text, message_type, message_status, media_url, media_mime_type, media_filename, media_caption, quoted_message_text, provider_error_message, sent_at, sent_by_user_id, origem:raw_payload->>origem")
         .eq("conversation_id", conversaId as string)
         .order("sent_at", { ascending: false })
         .limit(PAGINA);

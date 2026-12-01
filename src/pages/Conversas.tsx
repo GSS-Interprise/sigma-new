@@ -261,6 +261,17 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const qc = useQueryClient();
   const msgs = useMensagens(conversa.id);
   const mensagens = useMemo(() => (msgs.data?.pages || []).flat().slice().reverse(), [msgs.data]);
+  // Nome de quem mandou pelo Claude (01/12): só as mensagens com origem claude_mcp, uma consulta por conversa.
+  const idsClaude = useMemo(() => [...new Set(mensagens.filter((m) => m.origem === "claude_mcp" && m.sent_by_user_id).map((m) => m.sent_by_user_id as string))].sort(), [mensagens]);
+  const { data: autores } = useQuery({
+    queryKey: ["conversas-autores-claude", idsClaude],
+    enabled: idsClaude.length > 0,
+    queryFn: async () => {
+      const { data } = await supabase.from("profiles").select("id, nome_completo").in("id", idsClaude);
+      return new Map((data || []).map((p: { id: string; nome_completo: string | null }) => [p.id, p.nome_completo || ""]));
+    },
+    staleTime: 600_000,
+  });
   const fimRef = useRef<HTMLDivElement | null>(null);
   const [texto, setTexto] = useState("");
   const caixaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -418,7 +429,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
                   <span className="rounded-md bg-white/90 px-3 py-1 text-xs text-[#54656f] shadow-sm dark:bg-[#182229] dark:text-[#8696a0]">{dia}</span>
                 </div>
               )}
-              <Balao mensagem={m} />
+              <Balao mensagem={m} autores={autores} />
             </div>
           );
         })}
@@ -470,7 +481,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   );
 }
 
-function Balao({ mensagem: m }: { mensagem: Mensagem }) {
+function Balao({ mensagem: m, autores }: { mensagem: Mensagem; autores?: Map<string, string> }) {
   const falhou = m.message_status === "failed";
   const conteudo = (() => {
     const url = m.media_url;
@@ -499,6 +510,11 @@ function Balao({ mensagem: m }: { mensagem: Mensagem }) {
         )}
         {conteudo}
         {legenda && <p className="whitespace-pre-wrap break-words">{legenda}</p>}
+        {m.origem === "claude_mcp" && (
+          <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#667781] dark:text-[#8696a0]">
+            <Sparkles className="h-3 w-3" /> Enviada pelo Claude de {(m.sent_by_user_id && autores?.get(m.sent_by_user_id)?.split(" ")[0]) || "alguém da equipe"}
+          </p>
+        )}
         {!conteudo && !legenda && <i className="text-muted-foreground">Mensagem sem texto ({m.message_type || "desconhecida"})</i>}
         <span className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-[#667781] dark:text-[#8696a0]">
           {format(new Date(m.sent_at), "HH:mm")}

@@ -550,6 +550,56 @@ async function prepararResposta(ctx: Ctx, a: Record<string, unknown>): Promise<R
   };
 }
 
+// Aviso para a equipe (T5): a pessoa vem de agente_equipe_avisos (lista do admin) ou do telefone no cadastro do Sigma.
+type PessoaEquipe = { nome: string; fone: string };
+export function escolherPessoa(lista: PessoaEquipe[], busca: string): PessoaEquipe[] {
+  const q = semAcento(busca).toLowerCase().trim();
+  if (!q) return [];
+  const exatos = lista.filter((p) => semAcento(p.nome).toLowerCase() === q);
+  if (exatos.length) return exatos;
+  return lista.filter((p) => semAcento(p.nome).toLowerCase().split(/\s+/).some((pal) => pal.startsWith(q)) || semAcento(p.nome).toLowerCase().includes(q));
+}
+
+async function prepararAviso(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  await liberadoParaEnviar(ctx);
+  const texto = typeof a.texto === "string" ? a.texto.replace(/\s+/g, " ").trim() : "";
+  if (!texto) throw new ErroFerramenta("diga o que pedir para a pessoa");
+  if (texto.length > 300) throw new ErroFerramenta("aviso longo demais (máximo 300 caracteres)");
+  const [{ data: lista }, { data: perfis }] = await Promise.all([
+    ctx.svc.from("agente_equipe_avisos").select("nome, fone").eq("ativo", true).order("nome").order("id"),
+    ctx.svc.from("profiles").select("nome_completo, telefone").not("telefone", "is", null).order("nome_completo").order("id"),
+  ]);
+  const pessoas: PessoaEquipe[] = [...(lista ?? []) as PessoaEquipe[]];
+  for (const p of (perfis ?? []) as { nome_completo: string | null; telefone: string | null }[]) {
+    const d = digitos(p.telefone); const fone = d.length === 10 || d.length === 11 ? `55${d}` : d;
+    if (p.nome_completo && /^55\d{10,11}$/.test(fone) && !pessoas.some((x) => x.fone === fone)) pessoas.push({ nome: p.nome_completo, fone });
+  }
+  const achados = escolherPessoa(pessoas, String(a.pessoa ?? ""));
+  if (!achados.length) throw new ErroFerramenta(`${a.pessoa ?? "essa pessoa"} não está na lista de quem recebe avisos do Claude; peça ao administrador do Sigma para cadastrar`);
+  if (achados.length > 1) throw new ErroFerramenta(`mais de uma pessoa com esse nome: ${achados.map((p) => p.nome).join(", ")}. Diga o nome completo.`);
+  const pessoa = achados[0];
+  let conversa: ConversaEnvio | null = null;
+  if (a.conversa) conversa = await conversaParaEnviar(ctx, String(a.conversa));
+  const { count } = await ctx.svc.from("mcp_envios").select("id", { count: "exact", head: true })
+    .eq("user_id", ctx.userId).eq("tipo", "aviso_equipe").eq("status", "enviado").gte("enviado_em", new Date(ctx.agora.getTime() - 3_600_000).toISOString());
+  if ((count ?? 0) >= 20) throw new ErroFerramenta("limite de 20 avisos por hora pelo Claude atingido");
+  const codigo = gerarCodigo();
+  const expira = new Date(ctx.agora.getTime() + VALIDADE_CODIGO_MIN * 60_000);
+  const { data: env, error } = await ctx.svc.from("mcp_envios").insert({
+    tipo: "aviso_equipe", user_id: ctx.userId, token_id: ctx.tokenId ?? null, conversation_id: conversa?.id ?? null, texto,
+    destino_nome: pessoa.nome, destino_fone: pessoa.fone, codigo_hash: await hashCodigo(codigo), expira_em: expira.toISOString(),
+  }).select("id").single();
+  if (error) throw error;
+  const hhmm = expira.toLocaleTimeString("pt-BR", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+  return {
+    resumo: `**Prévia do aviso: nada foi enviado ainda.** Vai pelo WhatsApp de avisos da GSS para **${pessoa.nome}** (final ${pessoa.fone.slice(-4)})${conversa ? `, sobre a conversa com ${conversa.contato}` : ""}.`,
+    corpo: `\n> ${texto}\n\nDepois de um "sim" claro, chame conversas_enviar com codigo=${codigo} (vale até ${hhmm}).`,
+    dados: { envio: env.id },
+    totais: { caracteres: texto.length },
+    fonte: { nome: "Sigma (aviso pelo Claude)", atualizado_em: ctx.agora.toISOString() },
+  };
+}
+
 async function enviar(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
   await liberadoParaEnviar(ctx);
   const codigo = String(a.codigo ?? "").trim().toUpperCase();
@@ -559,11 +609,12 @@ async function enviar(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> 
   let q = ctx.svc.from("mcp_envios").update({ expira_em: agoraIso })
     .eq("codigo_hash", await hashCodigo(codigo)).eq("user_id", ctx.userId).eq("status", "preparado").gt("expira_em", agoraIso);
   if (ctx.tokenId) q = q.eq("token_id", ctx.tokenId);
-  const { data: rs, error } = await q.select("id, conversation_id, sugestao_id, texto, editado, ultima_do_contato_em");
+  const { data: rs, error } = await q.select("id, tipo, conversation_id, sugestao_id, texto, editado, ultima_do_contato_em, destino_nome, destino_fone");
   if (error) throw error;
   const env = (rs ?? [])[0];
   if (!env) throw new ErroFerramenta("código inválido, vencido ou já usado: prepare a resposta de novo");
   const fechar = (mudanca: Record<string, unknown>) => ctx.svc.from("mcp_envios").update(mudanca).eq("id", env.id);
+  if (env.tipo === "aviso_equipe") return await enviarAviso(ctx, env, fechar);
   const c = await conversaParaEnviar(ctx, env.conversation_id);
   // o contato escreveu depois da prévia: a resposta pode não servir mais
   if (c.ultimaDoContato && (!env.ultima_do_contato_em || new Date(c.ultimaDoContato) > new Date(env.ultima_do_contato_em))) {
@@ -600,6 +651,31 @@ async function enviar(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> 
   };
 }
 
+async function enviarAviso(ctx: Ctx, env: any, fechar: (m: Record<string, unknown>) => Promise<unknown>): Promise<Resultado> {
+  const [{ data: autor }, conversa] = await Promise.all([
+    ctx.svc.from("profiles").select("nome_completo").eq("id", ctx.userId).maybeSingle(),
+    env.conversation_id ? conversaParaEnviar(ctx, env.conversation_id).catch(() => null) : Promise.resolve(null),
+  ]);
+  const url = Deno.env.get("SUPABASE_URL")!;
+  const resp = await fetch(`${url}/functions/v1/alertas-equipe`, {
+    method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ acao: "pedido_equipe", fone: env.destino_fone, de: String(autor?.nome_completo || "a diretoria").split(" ")[0],
+      contato: conversa?.contato ?? "sem conversa", texto: env.texto, conversa_id: env.conversation_id ?? "" }),
+  }).then((x) => x.json()).catch((e) => ({ ok: false, error: String(e) }));
+  if (!resp?.ok) {
+    await fechar({ status: "erro", motivo: String(resp?.error ?? "falha no aviso").slice(0, 300) });
+    throw new ErroFerramenta(`o WhatsApp não aceitou o aviso (${String(resp?.error ?? "erro")}). Nada saiu.`);
+  }
+  const em = new Date().toISOString();
+  await fechar({ status: "enviado", enviado_em: em, mensagem_id: resp.wamid ?? null, motivo: resp.modelo === "gss_pedido_equipe_v1" ? null : `modelo ${resp.modelo}` });
+  return {
+    resumo: `**Aviso enviado** para **${env.destino_nome}** pelo WhatsApp de avisos da GSS, às ${quando(em)}. Ficou registrado como pedido pelo seu Claude.`,
+    dados: { envio: env.id, status: "enviado" },
+    totais: { enviado: 1 },
+    fonte: { nome: "Sigma (aviso pelo Claude)", atualizado_em: em },
+  };
+}
+
 const PERIODO = {
   de: { type: "string", description: "Primeiro dia: hoje, ontem, AAAA-MM-DD ou DD/MM" },
   ate: { type: "string", description: "Último dia (padrão: hoje). Até 90 dias de período" },
@@ -613,7 +689,7 @@ const NUMERO = {
 export const conversas: Dominio = {
   id: "conversas",
   titulo: "Conversas do WhatsApp",
-  versao: "1.3.0",
+  versao: "1.4.0",
   status: "ativo",
   resumo: "o que foi conversado com médicos, hospitais e clientes nos números oficiais do WhatsApp (texto das mensagens).",
   frescor,
@@ -635,6 +711,7 @@ export const conversas: Dominio = {
       { pergunta: "O que o contato X pediu / resuma a conversa com Y", ferramenta: "conversas_ler", observacao: "conversa = id de conversas_buscar, ou contato direto; padrão 30 mensagens, até 50" },
       { pergunta: "Movimento do dia por número (quantas conversas, quantas sem resposta)", ferramenta: "conversas_por_numero", observacao: "padrão hoje" },
       { pergunta: "Responder um contato / mandar a sugestão / dar ok na resposta", ferramenta: "conversas_preparar_resposta", observacao: "conversa + sugestao_id (de conversas_pendentes) ou texto; mostra a prévia; depois do sim, conversas_enviar com o código" },
+      { pergunta: "Pedir algo para alguém da equipe / avisar a Kauany, a Josi...", ferramenta: "conversas_preparar_aviso", observacao: "pessoa + texto (+ conversa); prévia com código; depois do sim, conversas_enviar" },
       { pergunta: "Status / o que está pendente / quem está esperando resposta na prospecção, com a sugestão de resposta", ferramenta: "conversas_pendentes", observacao: "grupos urgentes, lead quente e esperando; Sigma e Zenvia; a mesma lista do Painel de conversas" },
     ],
     regras: [
@@ -718,9 +795,25 @@ export const conversas: Dominio = {
       executar: prepararResposta,
     },
     {
+      nome: "conversas_preparar_aviso",
+      titulo: "Preparar aviso para a equipe (prévia, não envia)",
+      descricao: "Monta um pedido para alguém da equipe pelo WhatsApp de avisos da GSS (ex.: \"pede para a Kauany ajustar a reserva\"), opcionalmente ligado a uma conversa. NÃO envia: devolve a prévia e um código; depois do sim, chame conversas_enviar.",
+      escrita: true,
+      inputSchema: {
+        type: "object",
+        properties: {
+          pessoa: { type: "string", description: "Nome de quem vai receber (da lista de avisos do Sigma)" },
+          texto: { type: "string", description: "O pedido, até 300 caracteres" },
+          conversa: { type: "string", description: "Opcional: id da conversa de que o pedido trata" },
+        },
+        required: ["pessoa", "texto"],
+      },
+      executar: prepararAviso,
+    },
+    {
       nome: "conversas_enviar",
       titulo: "Enviar resposta confirmada",
-      descricao: "Envia pelo WhatsApp oficial a resposta que conversas_preparar_resposta mostrou, com o código da prévia. Só chame depois de um sim claro da pessoa. O envio fica registrado como enviado pelo Claude de quem pediu.",
+      descricao: "Envia o que conversas_preparar_resposta ou conversas_preparar_aviso mostrou, com o código da prévia. Só chame depois de um sim claro da pessoa. Fica registrado como enviado pelo Claude de quem pediu.",
       escrita: true,
       inputSchema: { type: "object", properties: { codigo: { type: "string", description: "Os 6 caracteres da prévia" } }, required: ["codigo"] },
       executar: enviar,
