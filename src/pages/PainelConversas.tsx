@@ -1,9 +1,10 @@
 // Painel de conversas (01/12/2026), pedido do Heron com o print do painel do Stay Home.
-// Pergunta da tela (sócios e coordenação): "quais conversas da equipe estão esperando alguém agora, e de quem?".
+// Pergunta da tela (sócios e coordenação): "quais médicos da prospecção estão esperando a equipe agora, e de quem?".
+// Só prospecção (Raul, 01/12): os números oficiais de prospecção do Sigma e a Zenvia (webhook), na mesma visão.
 // Decisão: cobrar a pessoa ou abrir a conversa. Topo: urgentes, esperando, lead quente sem dono e fechados em 30 dias;
 // filtros de espera (parados 24 h / 48 h / 7 dias); colunas por etapa com um cartão por conversa (nome, última
 // mensagem, tempo e selo, resumo da IA). Dados: conversas_painel() — as mesmas regras de "esperando" do Tempo de resposta.
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, Flame, MessageCircle, Search, UserCheck } from "lucide-react";
@@ -13,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
-import { minutosDesde, tempoCurto, TIPOS_NUMERO, type TipoNumero, useAgora } from "@/components/atendimento/useAtendimento";
+import { minutosDesde, tempoCurto, useAgora } from "@/components/atendimento/useAtendimento";
 
 type Conversa = {
   conversation_id: string; contato_nome: string; contato_telefone: string; lead_id: string | null;
@@ -22,7 +23,7 @@ type Conversa = {
   esperando_desde: string | null; pendentes: number;
   ia_atuando: boolean; campanha: string | null; etapa_lead: string | null;
   resultado: string | null; resumo: string | null; objecao: string | null;
-  categoria: string | null; meta_min: number;
+  categoria: string | null; meta_min: number; fonte: "sigma" | "zenvia";
 };
 
 type Coluna = "ia" | "quente" | "esperando" | "contato";
@@ -43,7 +44,6 @@ const RESULTADO: Record<string, string> = {
   interessado: "Interessado", indicacao: "Indicou um colega", objecao: "Tem uma objeção", sem_interesse: "Sem interesse",
   fora_do_perfil: "Fora do perfil", contato_errado: "Número errado", filtro_secretaria: "Secretária", desconfianca: "Desconfiou",
 };
-const USO: Record<string, string> = { prospeccao: "Prospecção", escalas: "Escalas", clientes: "Clientes", ambulatorio: "Ambulatório", radiologia: "Radiologia" };
 
 const quente = (c: Conversa) => !c.assumido_por && (c.etapa_lead === "quente" || c.resultado === "interessado");
 const colunaDe = (c: Conversa): Coluna => (quente(c) ? "quente" : c.ia_atuando ? "ia" : c.esperando_desde ? "esperando" : "contato");
@@ -80,7 +80,7 @@ export default function PainelConversas() {
   const painel = usePainel();
   const fechados = useFechadosNoMes();
   const [filtro, setFiltro] = useState<Filtro>("todas");
-  const [tipo, setTipo] = useState<TipoNumero>("todos");
+  const [fonte, setFonte] = useState<"todas" | "sigma" | "zenvia">("todas");
   const [dono, setDono] = useState("todos");
   const [busca, setBusca] = useState("");
 
@@ -88,13 +88,13 @@ export default function PainelConversas() {
   const espera = (c: Conversa) => (c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : 0);
   // Urgente = passou de 6× a meta do contato (o mesmo vermelho do Tempo de resposta quando a regra não tem aviso de coordenação).
   const urgente = (c: Conversa) => !!c.esperando_desde && !c.ia_atuando && espera(c) >= c.meta_min * 6;
-  const donoDe = (c: Conversa) => c.assumido_por || c.dono_numero || "Sem dono";
+  const donoDe = (c: Conversa) => c.assumido_por || c.dono_numero || (c.fonte === "zenvia" ? "Zenvia" : "Sem dono");
 
   const donos = useMemo(() => [...new Set(todas.map(donoDe))].sort((a, b) => a.localeCompare(b)), [todas]);
   const visiveis = useMemo(() => {
     const q = busca.trim().toLowerCase();
     return todas.filter((c) => {
-      if (tipo !== "todos" && c.uso !== tipo) return false;
+      if (fonte !== "todas" && c.fonte !== fonte) return false;
       if (dono !== "todos" && donoDe(c) !== dono) return false;
       if (q && !`${c.contato_nome} ${c.contato_telefone} ${c.campanha ?? ""}`.toLowerCase().includes(q)) return false;
       const m = espera(c);
@@ -105,7 +105,7 @@ export default function PainelConversas() {
       if (filtro === "7d") return !!c.esperando_desde && m >= 7 * 24 * 60;
       return true;
     });
-  }, [todas, filtro, tipo, dono, busca, agora]);
+  }, [todas, filtro, fonte, dono, busca, agora]);
 
   const porColuna = useMemo(() => {
     const g: Record<Coluna, Conversa[]> = { ia: [], quente: [], esperando: [], contato: [] };
@@ -127,7 +127,7 @@ export default function PainelConversas() {
     <AppLayout headerActions={(
       <div className="min-w-0">
         <h1 className="font-display text-2xl font-bold">Painel de conversas</h1>
-        <p className="truncate text-sm text-muted-foreground">Quem está esperando a equipe agora, em todos os números oficiais (últimos 14 dias)</p>
+        <p className="truncate text-sm text-muted-foreground">Prospecção pelo Sigma e pela Zenvia: quem está esperando a equipe agora (últimos 14 dias)</p>
       </div>
     )}>
       <div className="flex w-full flex-col gap-4 p-4 md:p-6">
@@ -154,9 +154,13 @@ export default function PainelConversas() {
             </button>
           ))}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Select value={tipo} onValueChange={(v) => setTipo(v as TipoNumero)}>
-              <SelectTrigger className="h-8 w-44" aria-label="Tipo de número"><SelectValue /></SelectTrigger>
-              <SelectContent>{TIPOS_NUMERO.map((t) => <SelectItem key={t.id} value={t.id}>{t.id === "todos" ? "Todos os números" : t.rotulo}</SelectItem>)}</SelectContent>
+            <Select value={fonte} onValueChange={(v) => setFonte(v as typeof fonte)}>
+              <SelectTrigger className="h-8 w-44" aria-label="Origem"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="todas">Sigma e Zenvia</SelectItem>
+                <SelectItem value="sigma">Só Sigma</SelectItem>
+                <SelectItem value="zenvia">Só Zenvia</SelectItem>
+              </SelectContent>
             </Select>
             <Select value={dono} onValueChange={setDono}>
               <SelectTrigger className="h-8 w-44" aria-label="Responsável"><SelectValue /></SelectTrigger>
@@ -195,7 +199,7 @@ export default function PainelConversas() {
                       : itens.length === 0
                         ? <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nenhuma conversa aqui com estes filtros.</p>
                         : itens.slice(0, 150).map((c) => (
-                          <Cartao key={c.conversation_id} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)} />
+                          <Cartao key={c.conversation_id ?? `z-${c.contato_telefone}`} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)} />
                         ))}
                     {!painel.isLoading && itens.length > 150 && (
                       <p className="px-2 py-2 text-center text-xs text-muted-foreground">Mostrando 150 de {itens.length}. Use os filtros para achar o resto.</p>
@@ -215,10 +219,14 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
   const esperaMin = c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : null;
   const tempo = esperaMin !== null ? `espera há ${tempoCurto(esperaMin)}` : tempoCurto(minutosDesde(c.ultima_em, agora));
   const resumo = c.resumo || (c.objecao ? `Objeção: ${c.objecao}` : null);
+  // Conversa da Zenvia não abre no Sigma (a resposta é dada na Zenvia): o cartão só informa.
+  const classe = cn("block rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", c.fonte === "sigma" && "hover:border-primary/60",
+    urgente && "border-l-4 border-l-red-500");
+  const Caixa = ({ children }: { children: ReactNode }) => c.fonte === "zenvia"
+    ? <div className={classe}>{children}</div>
+    : <Link to={`/conversas?conversa=${c.conversation_id}`} className={classe}>{children}</Link>;
   return (
-    <Link to={`/conversas?conversa=${c.conversation_id}`}
-      className={cn("block rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors hover:border-primary/60",
-        urgente && "border-l-4 border-l-red-500")}>
+    <Caixa>
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 truncate font-semibold" title={c.contato_nome}>{c.contato_nome}</span>
         <span className={cn("shrink-0 text-xs tabular-nums", esperaMin !== null ? "font-medium text-amber-800" : "text-muted-foreground")}>{tempo}</span>
@@ -230,11 +238,11 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
         {urgente && <span className="rounded-full bg-red-600 px-2 py-0.5 font-medium text-white">Urgente</span>}
         {quente && <span className="rounded-full bg-orange-100 px-2 py-0.5 font-medium text-orange-800">Quente</span>}
         {c.resultado && !quente && <span className="rounded-full bg-muted px-2 py-0.5">{RESULTADO[c.resultado] ?? c.resultado}</span>}
-        <span className="truncate text-muted-foreground" title={`${USO[c.uso ?? ""] ?? "Número"} final ${c.numero.slice(-4)}`}>
-          {dono} · {USO[c.uso ?? ""] ?? "Número"}
-        </span>
+        {c.fonte === "zenvia"
+          ? <span className="rounded-full bg-violet-100 px-2 py-0.5 font-medium text-violet-800">Zenvia</span>
+          : <span className="truncate text-muted-foreground" title={`Número final ${c.numero.slice(-4)}`}>{dono}{c.campanha ? ` · ${c.campanha}` : ""}</span>}
       </div>
       {resumo && <p className="mt-2 line-clamp-2 border-t pt-2 text-xs italic text-muted-foreground">{resumo}</p>}
-    </Link>
+    </Caixa>
   );
 }

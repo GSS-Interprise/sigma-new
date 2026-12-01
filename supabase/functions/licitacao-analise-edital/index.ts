@@ -13,6 +13,7 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { encodeBase64 } from "https://deno.land/std@0.224.0/encoding/base64.ts";
+import { aplicarNoCard, avisarEquipe, INSTRUCAO_REVISAO, lerDados, motivosDeAviso } from "../_shared/licitacao_dados.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -80,7 +81,15 @@ Formato do HTML: só <h3>, <p>, <b>, <i>, <ul>, <li>, <table>, <thead>, <tbody>,
 <br>. Sem estilos, sem imagens, sem markdown.
 
 Responda com a análise em HTML puro (sem cercas de código). Depois da análise, uma linha exatamente "### FALTOU" e, abaixo
-dela, uma linha começando com "- " para cada informação que o edital não traz.`;
+dela, uma linha começando com "- " para cada informação que o edital não traz.
+
+Por fim, uma linha exatamente "### DADOS" e, abaixo dela, UM objeto JSON numa linha só, com o que a análise acima
+concluiu (null quando o edital não informa; nunca invente):
+{"forma": "eletronica" | "presencial" | null, "portal": texto ou null, "data_proposta": "AAAA-MM-DDTHH:MM" ou null,
+ "data_disputa": "AAAA-MM-DDTHH:MM" ou null, "data_esclarecimento": "AAAA-MM-DD" ou null,
+ "visita_tecnica": "obrigatoria" | "facultativa" | "nao" | null, "garantia": true | false | null,
+ "exige_rqe": true | false | null, "aceita_pj": true | false | null, "atestado_tecnico": true | false | null,
+ "valor_estimado": número em reais ou null, "alertas": [até 5 textos curtos com os riscos mais graves]}`;
 
 // trecho real do Gem da Bianca (PE 55/2026 de Quedas do Iguaçu/PR, 15/10), como referência de estilo e profundidade
 const EXEMPLOS = `EXEMPLO (trechos, Gem da Bianca):
@@ -162,7 +171,7 @@ serve(async (req) => {
     if (!escolhidos.length) return json({ ok: false, error: "Anexe o edital (PDF) no card antes de pedir a análise." }, 400);
 
     const { data: linha, error: eIns } = await svc.from("licitacao_analises")
-      .insert({ licitacao_id: licitacaoId, status: "processando", criado_por: user?.id ?? null, anexos: [] })
+      .insert({ licitacao_id: licitacaoId, status: "processando", criado_por: user?.id ?? null, anexos: [], automatica: body.automatica === true })
       .select("id").single();
     if (eIns) throw eIns;
 
@@ -230,7 +239,10 @@ serve(async (req) => {
         // HTML puro + "### FALTOU": a análise longa tem aspas demais nas tabelas para vir dentro de JSON
         // (o JSON quebrava na posição 6.561 no teste de 15/10)
         const bruto = String(resp.choices?.[0]?.message?.content || "").replace(/^\s*```(?:html)?\s*|\s*```\s*$/g, "");
-        const [parteHtml, parteFaltou = ""] = bruto.split(/^\s*#{2,3}\s*FALTOU\s*$/m);
+        const [parteHtml, resto = ""] = bruto.split(/^\s*#{2,3}\s*FALTOU\s*$/m);
+        // Bloco "### DADOS" (01/12): JSON com forma, datas, visita, garantia... para preencher o card.
+        const [parteFaltou, parteDados = ""] = resto.split(/^\s*#{2,3}\s*DADOS\s*$/m);
+        const dados = lerDados(parteDados);
         const lido = {
           html: parteHtml.replace(/```(?:html)?/g, "").trim(),
           faltou: parteFaltou.split("\n").map((l) => l.replace(/^\s*[-*]\s*/, "").trim()).filter(Boolean),
@@ -238,8 +250,24 @@ serve(async (req) => {
         if (lido.html.length < 200) throw new Error("A IA não devolveu a análise.");
         await svc.from("licitacao_analises").update({
           status: "pronta", html: limparHtml(lido.html), faltou: [...avisos, ...(Array.isArray(lido.faltou) ? lido.faltou : [])],
-          anexos: usados, modelo: modelo.replace("google/", ""), concluido_em: new Date().toISOString(),
+          anexos: usados, modelo: modelo.replace("google/", ""), concluido_em: new Date().toISOString(), dados,
         }).eq("id", linha.id);
+        if (dados) {
+          // Card: dados, etiquetas automáticas e data da disputa; aviso se for presencial ou o prazo estiver perto.
+          const card = await aplicarNoCard(svc, licitacaoId, dados).catch((e) => { console.error("card", e?.message); return null; });
+          await avisarEquipe(svc, licitacaoId, motivosDeAviso(dados, (card?.data_disputa as string) ?? null)).catch((e) => console.error("aviso", e?.message));
+          // Revisão do Claude da assinatura (fila do Hermes): relê o PDF principal contra a análise. Sem a rotina da
+          // VPS o item só espera; a análise do Gemini já está no card.
+          const principal = usados[0];
+          await svc.rpc("ia_trabalho_enfileirar", {
+            p_tipo: "revisar_edital", p_chave: `edital:${linha.id}`,
+            p_entrada: {
+              instrucao: INSTRUCAO_REVISAO, dados_da_analise: dados, analise_html: limparHtml(lido.html).slice(0, 40_000),
+              arquivo: { bucket: principal.bucket, key: principal.path, nome: principal.nome },
+              ref: { analise_id: linha.id, licitacao_id: licitacaoId },
+            },
+          }).then(({ error }: any) => error && console.error("fila", error.message));
+        }
       } catch (e: any) {
         console.error("analise", e?.message || e);
         const msg = e?.name === "AbortError" ? "a IA demorou demais para ler o edital. Tente de novo; se repetir, anexe só o termo de referência." : String(e?.message || e);

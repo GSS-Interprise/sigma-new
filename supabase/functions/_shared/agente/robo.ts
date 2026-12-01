@@ -6,9 +6,10 @@
 // deno-lint-ignore-file no-explicit-any
 import { linhaClassificacao, type Pendente } from "../classificacao.ts";
 import { gravarTexto, paginasDoOcr } from "../contratos_texto.ts";
+import { aplicarNoCard, avisarEquipe, lerDados, motivosDeAviso } from "../licitacao_dados.ts";
 
 export const MODELO_HERMES = "hermes:claude";
-const TIPOS = ["classificar_conversa", "ocr_contrato"];
+const TIPOS = ["classificar_conversa", "ocr_contrato", "revisar_edital"];
 // Link do PDF de 10 min: a rotina baixa logo depois de reservar; o item que vence a reserva volta com link novo.
 const VALIDADE_LINK_S = 600;
 
@@ -26,6 +27,8 @@ export const INSTRUCOES_ROBO = `Você é o robô de trabalho de IA do Sigma (GSS
   formato de "esquema_resposta".
 - ocr_contrato: baixe o PDF de "arquivo.link" e entregue em "resposta" o texto transcrito, com a linha
   "=== PÁGINA N ===" antes de cada página.
+- revisar_edital: baixe o PDF de "arquivo.link", confira "analise_html" e "dados_da_analise" contra ele e entregue em
+  "resposta" o objeto pedido em "instrucao" (confere, correcoes, alertas, dados).
 - Item que não dá para fazer (PDF ilegível, link quebrado): ia_trabalho_cancelar com o motivo. Não invente resposta.
 - Entrega recusada com "lease_expirado" não é erro seu: o item voltou para a fila. Siga para o próximo.
 Nada aqui envia mensagem a ninguém nem muda outro dado do Sigma.`;
@@ -38,7 +41,7 @@ async function listar(ctx: CtxRobo, args: Record<string, unknown>) {
   const itens = (data ?? []) as any[];
   for (const it of itens) {
     const arq = it?.entrada?.arquivo;
-    if (it.tipo === "ocr_contrato" && arq?.bucket && arq?.key) {
+    if ((it.tipo === "ocr_contrato" || it.tipo === "revisar_edital") && arq?.bucket && arq?.key) {
       const { data: s } = await ctx.svc.storage.from(arq.bucket).createSignedUrl(arq.key, VALIDADE_LINK_S);
       it.entrada = { ...it.entrada, arquivo: { ...arq, link: s?.signedUrl ?? null } };
     }
@@ -78,6 +81,22 @@ async function entregar(ctx: CtxRobo, args: Record<string, unknown>) {
     if (typeof args.resposta !== "string" || !args.resposta.trim()) throw new ErroRobo("resposta precisa ser o texto transcrito");
     const g = await gravarTexto(ctx.svc, { id: ref.anexo_id, contrato_id: ref.contrato_id }, paginasDoOcr(args.resposta), null, "ocr");
     resultado = g;
+  } else if (conf.tipo === "revisar_edital") {
+    // Revisão do Claude (01/12): grava na análise e, se trouxe dados corrigidos, atualiza o card e avisa só o que é novo.
+    const r = lerJson(args.resposta);
+    const correcoes = Array.isArray(r.correcoes) ? (r.correcoes as any[]).slice(0, 15) : [];
+    const alertas = Array.isArray(r.alertas) ? (r.alertas as unknown[]).filter((a) => typeof a === "string").map((a) => String(a).slice(0, 200)).slice(0, 5) : [];
+    const novos = lerDados(r.dados);
+    const revisao = { confere: r.confere === true, correcoes, alertas, dados: novos, modelo: MODELO_HERMES };
+    const { error: e } = await ctx.svc.from("licitacao_analises").update({ revisao, revisado_em: new Date().toISOString() }).eq("id", ref.analise_id);
+    if (e) throw new Error(e.message);
+    if (novos && ref.licitacao_id) {
+      const antes = lerDados(conf.entrada?.dados_da_analise) ?? {};
+      const card = await aplicarNoCard(ctx.svc, ref.licitacao_id, { ...novos, alertas: [...(novos.alertas ?? []), ...alertas].slice(0, 8) });
+      const jaAvisado = new Set(motivosDeAviso(antes, (card?.data_disputa as string) ?? null));
+      await avisarEquipe(ctx.svc, ref.licitacao_id, motivosDeAviso(novos, (card?.data_disputa as string) ?? null).filter((m) => !jaAvisado.has(m)));
+    }
+    resultado = { confere: revisao.confere, correcoes: correcoes.length, alertas: alertas.length };
   } else {
     throw new ErroRobo(`tipo sem entrega: ${conf.tipo}`);
   }
@@ -118,7 +137,7 @@ export const FERRAMENTAS_ROBO: FerramentaRobo[] = [
   },
   {
     nome: "ia_trabalho_entregar", titulo: "Entregar trabalho de IA",
-    descricao: "Entrega a resposta de um item reservado. classificar_conversa: objeto no formato de esquema_resposta. ocr_contrato: texto com \"=== PÁGINA N ===\" antes de cada página.",
+    descricao: "Entrega a resposta de um item reservado. classificar_conversa: objeto no formato de esquema_resposta. ocr_contrato: texto com \"=== PÁGINA N ===\" antes de cada página. revisar_edital: objeto {confere, correcoes, alertas, dados}.",
     inputSchema: { type: "object", properties: { item_id: ITEM, resposta: { description: "objeto JSON (classificação) ou texto (OCR)" } }, required: ["item_id", "resposta"], additionalProperties: false },
     executar: entregar,
   },
