@@ -228,7 +228,8 @@ Deno.serve(async (req) => {
     const modelos = (lista || []) as ModeloAprovado[];
     if (!modelos.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
     // Retomada (01/12): com o modelo gss_retomada_* aprovado, a IA escreve a resposta de verdade e ela vai no {{2}}.
-    const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos) : null;
+    // contato com cadastro de médico (lead) recebe o texto com "Dr(a)."; sem cadastro, o genérico
+    const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos, !!conv.lead_id) : null;
     if (retomada) {
       const p = promptRetomada(ctx, conversa, retomada);
       const g = await gerar(svc, p.sistema, p.pedido, false);

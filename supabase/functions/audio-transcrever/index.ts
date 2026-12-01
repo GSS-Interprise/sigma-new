@@ -4,6 +4,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { transcreverAudio, transcreverEGravar } from "../_shared/transcrever_audio.ts";
+import { guardarMidiaChakra } from "../_shared/chakra.ts";
 
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 
@@ -23,7 +24,7 @@ Deno.serve(async (req) => {
       .eq("id", body.message_id).eq("message_type", "audio").not("media_url", "is", null).maybeSingle();
     fila = data ? [data] : [];
   } else {
-    const { data, error } = await svc.rpc("audios_para_transcrever", { p_limite: 10 });
+    const { data, error } = await svc.rpc("audios_para_transcrever", { p_limite: 15 });
     if (error) return json({ ok: false, error: error.message }, 500);
     fila = data ?? [];
   }
@@ -32,6 +33,21 @@ Deno.serve(async (req) => {
     try { return json({ ok: true, texto: await transcreverAudio(fila[0].media_url, fila[0].media_mime_type) }); }
     catch (e) { return json({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
   }
-  const feitas = await Promise.all(fila.map(async (m) => ({ id: m.id, ok: !!(await transcreverEGravar(svc, m)) })));
+  // Áudio sem arquivo (download do webhook falhou): baixa de novo pela Chakra e grava a URL antes de transcrever.
+  const feitas = await Promise.all(fila.map(async (m) => {
+    if (!m.media_url) {
+      try {
+        m.media_url = await guardarMidiaChakra(svc, {
+          mediaId: m.media_id, dica: m.dica || "", instanceId: m.instance_id, conversationId: m.conversation_id,
+          messageId: m.wa_message_id, mime: m.media_mime_type || "audio/ogg",
+        });
+        await svc.from("sigzap_messages").update({ media_url: m.media_url }).eq("id", m.id);
+      } catch (e) {
+        await svc.from("sigzap_messages").update({ transcricao_em: new Date().toISOString() }).eq("id", m.id);
+        return { id: m.id, ok: false, erro: e instanceof Error ? e.message : String(e) };
+      }
+    }
+    return { id: m.id, ok: !!(await transcreverEGravar(svc, m)) };
+  }));
   return json({ ok: true, feitas });
 });

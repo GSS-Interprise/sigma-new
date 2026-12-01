@@ -128,6 +128,10 @@ Deno.test("retomada: acha o modelo gss_retomada_* com {{2}} e deixa o texto numa
   ];
   assertEquals(modeloDeRetomada(ms)?.template_id, "b");
   assertEquals(modeloDeRetomada([ms[0]]), null);
+  const geral = { template_id: "g", friendly_name: "gss_retomada_geral_v1", body: "Olá, {{1}}! Aqui é a equipe da GSS Saúde: {{2}} Pode responder aqui." };
+  assertEquals(modeloDeRetomada([geral, ms[1]], true)?.template_id, "b");
+  assertEquals(modeloDeRetomada([geral, ms[1]], false)?.template_id, "g");
+  assertEquals(modeloDeRetomada([geral], true)?.template_id, "g");
   assertEquals(textoParaVariavel("Desculpe a demora!\n\nA vaga é    de TC."), "Desculpe a demora! A vaga é de TC.");
   const longo = textoParaVariavel("Frase um bem comprida. ".repeat(60), 300);
   assert(longo.length <= 300 && longo.endsWith("."));

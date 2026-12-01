@@ -210,10 +210,16 @@ export function oportunidadeDoBriefing(b: Record<string, any> | null | undefined
 export const PREFIXO_RETOMADA = "gss_retomada_";
 export const MAX_VARIAVEL_RETOMADA = 700;
 
-/** O modelo de retomada aprovado para este número: o de nome gss_retomada_* com {{2}} no texto (o primeiro, em ordem). */
-export function modeloDeRetomada(modelos: ModeloAprovado[]): ModeloAprovado | null {
-  return modelos.filter((m) => m.friendly_name.startsWith(PREFIXO_RETOMADA) && m.body.includes("{{2}}"))
-    .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name))[0] ?? null;
+/**
+ * O modelo de retomada aprovado para este número (nome gss_retomada_*, com {{2}} no texto). Dois textos (Raul, 01/12):
+ * o de médico chama de "Dr(a)." (gss_retomada_resposta_*) e o genérico serve para quem não é médico
+ * (gss_retomada_geral_*), porque pelo Sigma também se fala com quem não é doutor. Sem o preferido, vale o outro.
+ */
+export function modeloDeRetomada(modelos: ModeloAprovado[], medico = true): ModeloAprovado | null {
+  const validos = modelos.filter((m) => m.friendly_name.startsWith(PREFIXO_RETOMADA) && m.body.includes("{{2}}"))
+    .sort((a, b) => a.friendly_name.localeCompare(b.friendly_name));
+  const ehDeMedico = (m: ModeloAprovado) => /dr\(a\)/i.test(m.body);
+  return validos.find((m) => ehDeMedico(m) === medico) ?? validos[0] ?? null;
 }
 
 /** Pedido da IA para o texto que vai dentro do modelo: sem cumprimento (o modelo já cumprimenta), uma linha só. */
