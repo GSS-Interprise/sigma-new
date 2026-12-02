@@ -71,7 +71,7 @@ serve(async (req) => {
       message_type = "text",
       media_url,
       msg_id,
-      conversation_id,
+      conversation_id: conversationIdRecebido,
       aggregated_texts,
       previa = false,
     } = await req.json();
@@ -120,6 +120,20 @@ serve(async (req) => {
     }
 
     if (!lead) return json({ ok: false, reason: "lead_not_found" });
+
+    // Conversa da mensagem. A recuperação e a retomada manual chamavam sem ela, e o envio pela API oficial exige a
+    // conversa: o envio era pulado e o resultado dizia "messages_sent: 1" (02/12: Márcio Bortone e Maria Gerislania
+    // ficaram com a resposta só no histórico do card). Sem conversa achada, o envio falha em vez de sumir.
+    let conversation_id: string | null = conversationIdRecebido || null;
+    if (!conversation_id && instance_name) {
+      const { data: inst } = await supabase.from("sigzap_instances").select("id").eq("name", instance_name).maybeSingle();
+      if (inst?.id) {
+        const { data: conv } = await supabase.from("sigzap_conversations").select("id")
+          .eq("instance_id", inst.id).eq("lead_id", lead.id)
+          .order("last_message_at", { ascending: false }).order("id").limit(1).maybeSingle();
+        conversation_id = conv?.id ?? null;
+      }
+    }
     // O nome pode ter sido armazenado com UTF-8 interpretado como Latin-1 em
     // uma importação antiga. Corrigir na borda evita que a IA repita o erro no
     // WhatsApp e nas notificações internas, sem alterar a base neste momento.
@@ -826,6 +840,9 @@ serve(async (req) => {
         }).eq("msg_id", claimedMessageId);
       }
       return json(rascunhoResult);
+    }
+    if (messages.length > 0 && String(campanha?.whatsapp_provider) === "chakra" && !conversation_id) {
+      throw new Error("chakra_sem_conversa");
     }
     if (
       messages.length > 0 &&

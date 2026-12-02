@@ -8,6 +8,14 @@ function json(body: unknown, status = 200) {
   });
 }
 
+// 24 h da Meta menos uma folga: fora dela a IA não pode mandar texto livre.
+const JANELA_MS = 23 * 60 * 60_000;
+// 1 tentativa original + 3 novas.
+const MAX_TENTATIVAS = 4;
+// Erro que passa sozinho: modelo lotado ou fora do ar, limite de envio, envio que caiu, processamento que expirou.
+const ERRO_PASSAGEIRO =
+  /(429|500|502|503|504)|UNAVAILABLE|RESOURCE_EXHAUSTED|rate_limit|official_sender_rate_limited|chakra_send_failed|official_ai_send_failed|recovery_window_expired|timed? ?out|fetch failed|connection/i;
+
 serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
 
@@ -50,7 +58,7 @@ serve(async (req) => {
     const { data: message } = await supabase
       .from("sigzap_messages")
       .select(`
-        message_text, message_type, media_url,
+        message_text, message_type, media_url, conversation_id,
         conversation:sigzap_conversations!inner(
           contact:sigzap_contacts!inner(contact_phone),
           instance:sigzap_instances!inner(name)
@@ -102,10 +110,89 @@ serve(async (req) => {
         media_url: message.media_url,
         instance_name: instance.name,
         msg_id: item.msg_id,
+        // Sem a conversa, o responder da Chakra pulava o envio e registrava "enviou" (02/12: Márcio Bortone e
+        // Maria Gerislania receberam a resposta só no histórico do card, não no WhatsApp).
+        conversation_id: message.conversation_id,
       },
     });
     results.push({
       msg_id: item.msg_id,
+      ok: !invokeError && data?.ok !== false,
+      reason: data?.reason || data?.error || invokeError?.message || null,
+    });
+  }
+
+  // ── Falha passageira ganha nova tentativa (02/12/2026) ──
+  // Antes, OpenAI/Gemini lotado (429/503) ou o limite de envio do número deixavam a mensagem do médico em 'failed'
+  // para sempre: em 30 dias, 163 médicos responderam "pode enviar" e ninguém respondeu (lista do Vinícius, SMO).
+  // Regras: só dentro das 24 h da Meta (texto livre), no máximo 3 novas tentativas com espera crescente
+  // (5, 10, 20 min), e só se ninguém falou com o médico depois e ele não mandou mensagem mais nova (essa tem a
+  // própria linha e a própria tentativa).
+  const { data: falhas, error: falhasErro } = await supabase
+    .from("campanha_ia_processed_messages")
+    .select("msg_id, tentativas, primeira_em, updated_at, result")
+    .eq("status", "failed")
+    .lt("tentativas", MAX_TENTATIVAS)
+    .gt("primeira_em", new Date(Date.now() - JANELA_MS).toISOString())
+    .order("primeira_em", { ascending: true })
+    .limit(30);
+  if (falhasErro) return json({ ok: false, error: falhasErro.message, results }, 500);
+
+  let retomadas = 0;
+  for (const item of falhas || []) {
+    if (retomadas >= 5) break; // poucas por rodada: a rotina roda a cada 5 min e o modelo pode estar lotado
+    const erro = String((item.result as any)?.error ?? "");
+    if (!ERRO_PASSAGEIRO.test(erro)) continue;
+    const espera = 5 * 60_000 * 2 ** Math.max(0, (item.tentativas ?? 1) - 1);
+    if (Date.now() - new Date(item.updated_at).getTime() < espera) continue;
+
+    const { data: message } = await supabase
+      .from("sigzap_messages")
+      .select(`
+        message_text, message_type, media_url, conversation_id, sent_at,
+        conversation:sigzap_conversations!inner(
+          contact:sigzap_contacts!inner(contact_phone),
+          instance:sigzap_instances!inner(name)
+        )
+      `)
+      .eq("wa_message_id", item.msg_id)
+      .maybeSingle();
+    const conversation = Array.isArray(message?.conversation) ? message?.conversation[0] : message?.conversation;
+    const contact = Array.isArray(conversation?.contact) ? conversation?.contact[0] : conversation?.contact;
+    const instance = Array.isArray(conversation?.instance) ? conversation?.instance[0] : conversation?.instance;
+    if (!message || !contact?.contact_phone || !instance?.name) continue;
+    if (Date.now() - new Date(message.sent_at).getTime() > JANELA_MS) continue;
+
+    // Alguém (equipe ou IA) já falou com o médico depois, ou ele mandou mensagem mais nova: não retoma esta.
+    const { count: depois } = await supabase
+      .from("sigzap_messages")
+      .select("id", { count: "exact", head: true })
+      .eq("conversation_id", message.conversation_id)
+      .gt("sent_at", message.sent_at)
+      .neq("wa_message_id", item.msg_id);
+    if ((depois ?? 0) > 0) {
+      await supabase.from("campanha_ia_processed_messages").update({
+        result: { ...(item.result as Record<string, unknown>), sem_nova_tentativa: "conversa_andou" },
+        tentativas: MAX_TENTATIVAS,
+      }).eq("msg_id", item.msg_id).eq("status", "failed");
+      continue;
+    }
+
+    retomadas++;
+    const { data, error: invokeError } = await supabase.functions.invoke("campanha-ia-responder", {
+      body: {
+        phone: contact.contact_phone,
+        message_text: message.message_text,
+        message_type: message.message_type || "text",
+        media_url: message.media_url,
+        instance_name: instance.name,
+        msg_id: item.msg_id,
+        conversation_id: message.conversation_id,
+      },
+    });
+    results.push({
+      msg_id: item.msg_id,
+      nova_tentativa: (item.tentativas ?? 1) + 1,
       ok: !invokeError && data?.ok !== false,
       reason: data?.reason || data?.error || invokeError?.message || null,
     });

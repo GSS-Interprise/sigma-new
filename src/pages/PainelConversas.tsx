@@ -53,7 +53,8 @@ const RESULTADO: Record<string, string> = {
 
 // assumido_por também carrega situações que não são pessoa (ver conversas_painel_base_bruto)
 const encerrada = (c: Conversa) => !!c.assumido_por?.startsWith("Encerrada pela IA");
-const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por.startsWith("Nada a responder") || c.assumido_por === "Já no corpo clínico");
+// "IA atendendo" (02/12): a IA da campanha vai responder; não é pessoa nem fila da equipe.
+const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por.startsWith("Nada a responder") || c.assumido_por === "Já no corpo clínico" || c.assumido_por === "IA atendendo");
 
 type Entendimento = { entendimento: string | null; proximo_passo: string | null; created_at?: string };
 const PASSO = PASSO_ROTULO;
