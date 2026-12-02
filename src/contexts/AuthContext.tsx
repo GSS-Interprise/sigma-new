@@ -26,6 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Timeout de inatividade (60 minutos) — subiu de 30 em 18/08 a pedido da operação,
   // que caía no meio do expediente ao sair da tela para atender telefone.
   const INACTIVITY_TIMEOUT = 60 * 60 * 1000;
+  // Sócios (papel diretoria) e o Raul: 48 h sem uso antes de cair (Raul, 02/12/2026, pedido do Heron na reunião de 01/12).
+  const INACTIVITY_TIMEOUT_LONGA = 48 * 60 * 60 * 1000;
   // Aviso antes de derrubar: a queixa da equipe era cair "sem qualquer aviso prévio".
   const AVISO_ANTES = 3 * 60 * 1000;
   // Duração máxima da sessão (13 horas) - força login diário
@@ -37,6 +39,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const inactivityTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Quem tem sessão longa: papel diretoria (Heron, Ramone, Maikon, João) e o Raul, que é admin e não diretoria.
+  // Não liga a regra ao papel admin: a conta de suporte externo também é admin e segue com 1 h / 13 h.
+  const SESSAO_LONGA_EMAILS = ["raul.sxs27@gmail.com"];
+  const temSessaoLonga = async (userId: string, email?: string | null) => {
+    if (email && SESSAO_LONGA_EMAILS.includes(email.toLowerCase())) return true;
+    const { data, error } = await supabase.from("user_roles").select("role").eq("user_id", userId).eq("role", "diretoria").limit(1);
+    return !error && (data?.length ?? 0) > 0;
+  };
 
   const checkSessionExpiry = () => {
     const sessionStart = localStorage.getItem(SESSION_START_KEY);
@@ -103,9 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!localStorage.getItem(SESSION_START_KEY)) {
           localStorage.setItem(SESSION_START_KEY, Date.now().toString());
         }
-        // limite de 13 h só para quem não é da diretoria (ver sessaoLonga abaixo)
-        supabase.from("user_roles").select("role").eq("user_id", session.user.id).eq("role", "diretoria").limit(1)
-          .then(({ data, error }) => { if (error || !(data?.length)) checkSessionExpiry(); });
+        // limite de 13 h só para quem não tem sessão longa (ver sessaoLonga abaixo)
+        temSessaoLonga(session.user.id, session.user.email).then((longa) => { if (!longa) checkSessionExpiry(); });
         checkUserStatus(session.user.id);
       }
     });
@@ -146,17 +156,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // Sócios (papel diretoria) não caem por inatividade nem pelo limite de 13 h: deixam o Sigma aberto no PC da empresa
-  // e no fim de semana acompanham de longe (reunião com Heron e Ramone, 01/12/2026). Os demais seguem com 1 h / 13 h.
+  // Sócios (papel diretoria) e o Raul só caem depois de 48 h sem uso e não têm o limite de 13 h: deixam o Sigma aberto
+  // no PC da empresa e no fim de semana acompanham de longe (reunião com Heron e Ramone, 01/12/2026). Os demais: 1 h / 13 h.
   // null = ainda não sabe: nenhum timer começa até saber, para não derrubar um sócio no carregamento.
   const [sessaoLonga, setSessaoLonga] = useState<boolean | null>(null);
   useEffect(() => {
     if (!user) { setSessaoLonga(null); return; }
     let vivo = true;
-    supabase.from("user_roles").select("role").eq("user_id", user.id).eq("role", "diretoria").limit(1)
-      .then(({ data, error }) => {
+    temSessaoLonga(user.id, user.email)
+      .then((longa) => {
         if (!vivo) return;
-        const longa = !error && (data?.length ?? 0) > 0;
         setSessaoLonga(longa);
         if (longa && sessionTimer.current) clearTimeout(sessionTimer.current);
       });
@@ -165,7 +174,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Gerenciamento de inatividade
   useEffect(() => {
-    if (!user || sessaoLonga !== false) return;
+    if (!user || sessaoLonga === null) return;
+    const limite = sessaoLonga ? INACTIVITY_TIMEOUT_LONGA : INACTIVITY_TIMEOUT;
 
     const resetTimer = () => {
       if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
@@ -176,12 +186,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           description: "Clique aqui ou use o sistema para continuar conectado.",
           duration: AVISO_ANTES,
         });
-      }, INACTIVITY_TIMEOUT - AVISO_ANTES);
+      }, limite - AVISO_ANTES);
 
       inactivityTimer.current = setTimeout(() => {
         toast.info("Sessão expirada por inatividade");
         signOut();
-      }, INACTIVITY_TIMEOUT);
+      }, limite);
     };
 
     // 'keypress' é uma API descontinuada e não dispara para Backspace, Delete, Tab nem

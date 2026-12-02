@@ -55,10 +55,14 @@ const RESULTADO: Record<string, string> = {
 const encerrada = (c: Conversa) => !!c.assumido_por?.startsWith("Encerrada pela IA");
 const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por.startsWith("Nada a responder") || c.assumido_por === "Já no corpo clínico");
 
-type Entendimento = { entendimento: string | null; proximo_passo: string | null };
+type Entendimento = { entendimento: string | null; proximo_passo: string | null; created_at?: string };
 const PASSO = PASSO_ROTULO;
 
-/** O que a IA entendeu de cada conversa (conversa_sugestoes, 02/12). Falha aqui não derruba o Painel. */
+/**
+ * A última leitura da IA de cada conversa (conversa_sugestoes com próximo passo), pela conversa e não pela última
+ * sugestão: um clique em "Sugerir modelo" grava uma linha sem leitura e escondia a da rotina (Raul, 02/12, Hedicleber:
+ * o cartão mostrava "Sugerir resposta" e a IA rodava de novo o que já tinha lido). Falha aqui não derruba o Painel.
+ */
 function useEntendimentos(ids: string[]) {
   return useQuery({
     queryKey: ["conversas-painel-entendimentos", ids.join(",")],
@@ -66,8 +70,10 @@ function useEntendimentos(ids: string[]) {
     queryFn: async () => {
       const mapa = new Map<string, Entendimento>();
       for (let i = 0; i < ids.length; i += 150) {
-        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, entendimento, proximo_passo").in("id", ids.slice(i, i + 150));
-        for (const r of (data || []) as ({ id: string } & Entendimento)[]) mapa.set(r.id, r);
+        const { data } = await (supabase as any).from("conversa_sugestoes")
+          .select("conversation_id, entendimento, proximo_passo, created_at").in("conversation_id", ids.slice(i, i + 150))
+          .not("proximo_passo", "is", null).order("created_at", { ascending: false }).limit(1000);
+        for (const r of (data || []) as ({ conversation_id: string } & Entendimento)[]) if (!mapa.has(r.conversation_id)) mapa.set(r.conversation_id, r);
       }
       return mapa;
     },
@@ -125,8 +131,14 @@ export default function PainelConversas() {
   // Urgente = passou de 6× a meta do contato (o mesmo vermelho do Tempo de resposta quando a regra não tem aviso de coordenação).
   const urgente = (c: Conversa) => !!c.esperando_desde && !c.ia_atuando && espera(c) >= c.meta_min * 6;
   const donoDe = (c: Conversa) => (!situacao(c) && c.assumido_por) || c.dono_numero || (c.fonte === "zenvia" ? "Zenvia" : "Sem dono");
-  const idsSugestao = useMemo(() => todas.map((c) => c.sugestao_id).filter(Boolean).sort() as string[], [todas]);
-  const entendimentos = useEntendimentos(idsSugestao);
+  // só quem espera resposta tem leitura a mostrar; só Sigma (o id da Zenvia não é uuid e a consulta inteira volta 400)
+  const idsLeitura = useMemo(() => todas.filter((c) => c.esperando_desde && c.fonte === "sigma").map((c) => c.conversation_id).sort(), [todas]);
+  const entendimentos = useEntendimentos(idsLeitura);
+  // leitura de antes da última fala do médico não vale: ele disse coisa nova
+  const leituraDe = (c: Conversa) => {
+    const e = entendimentos.data?.get(c.conversation_id);
+    return e && (!c.esperando_desde || !e.created_at || new Date(e.created_at).getTime() >= new Date(c.esperando_desde).getTime()) ? e : null;
+  };
 
   const donos = useMemo(() => [...new Set(todas.map(donoDe))].sort((a, b) => a.localeCompare(b)), [todas]);
   const visiveis = useMemo(() => {
@@ -239,7 +251,7 @@ export default function PainelConversas() {
                         ? <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nenhuma conversa aqui com estes filtros.</p>
                         : itens.slice(0, 150).map((c) => (
                           <Cartao key={c.conversation_id ?? `z-${c.contato_telefone}`} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)}
-                            ent={c.sugestao_id ? entendimentos.data?.get(c.sugestao_id) ?? null : null} />
+                            ent={leituraDe(c)} />
                         ))}
                     {!painel.isLoading && itens.length > 150 && (
                       <p className="px-2 py-2 text-center text-xs text-muted-foreground">Mostrando 150 de {itens.length}. Use os filtros para achar o resto.</p>
@@ -304,7 +316,7 @@ function Sugestao({ c, ent }: { c: Conversa; ent: Entendimento | null }) {
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("conversa-sugerir-resposta", { body: { conversation_id: c.conversation_id } });
       if (error) throw new Error("Não consegui sugerir agora. Tente de novo.");
-      if (data?.fora_janela && !data?.modelo_sugerido) throw new Error("Fora da janela de 24 h: abra a conversa para escolher um modelo.");
+      if (data?.fora_janela && !data?.modelo_sugerido && !data?.so_entendimento) throw new Error("Fora da janela de 24 h: abra a conversa para escolher um modelo.");
       return {
         id: data?.sugestao_id as string | null,
         texto: String(data?.texto ?? data?.modelo_sugerido?.valores?.["2"] ?? "").trim(),
