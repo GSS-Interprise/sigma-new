@@ -46,3 +46,35 @@ export function destinosDaConfig(valor: string | null | undefined): Destino[] {
 /** Parâmetro de modelo da Meta: sem quebra de linha nem espaços seguidos, até 180 caracteres. */
 export const trechoAviso = (texto: string | null | undefined, padrao: string) =>
   (String(texto || "").trim() || padrao).replace(/\s+/g, " ").trim().slice(0, 180);
+
+/**
+ * Alerta "médico respondeu" da campanha manual (02/12/2026). Antes avisava a cada primeira resposta, sem ler: a Dra. Ana
+ * Luiza recusou ("não tenho interesse") e o Maikon recebeu "Médico respondeu" como se fosse lead. Agora a IA classifica a
+ * conversa (mesmo prompt do Raio-X, _shared/classificacao.ts) e:
+ *   recusa (sem_interesse, objecao, fora_do_perfil, contato_errado) → não avisa;
+ *   indicação de colega → avisa "Recusou, mas indicou um colega: ...";
+ *   interesse, pergunta, desconfiança, secretária ou resultado desconhecido → avisa com o resumo.
+ */
+export const RESULTADOS_SEM_AVISO = ["sem_interesse", "objecao", "fora_do_perfil", "contato_errado"];
+
+export function decisaoResposta(
+  r: { resultado?: string | null; trecho?: string | null; indicado?: string | null; objecao_detalhe?: string | null } | null,
+  ultimaFala: string,
+): { avisar: boolean; texto: string; motivo: string } {
+  // A IA às vezes responde "indicado" (fora da lista) ou recusa mas preenche quem indicou: é indicação (caso Ana Luiza).
+  const bruto = String(r?.resultado || "");
+  const indicou = !!String(r?.indicado || "").trim() && bruto !== "interessado";
+  const resultado = bruto === "indicado" || indicou ? "indicacao" : bruto;
+  const fala = trechoAviso(r?.trecho || ultimaFala, "respondeu a mensagem");
+  if (RESULTADOS_SEM_AVISO.includes(resultado)) {
+    return { avisar: false, texto: "", motivo: resultado + (r?.objecao_detalhe ? `: ${r.objecao_detalhe}` : "") };
+  }
+  if (resultado === "indicacao") {
+    const quem = String(r?.indicado || "").replace(/\s+/g, " ").trim();
+    return { avisar: true, texto: trechoAviso(`Recusou, mas indicou um colega${quem ? `: ${quem}` : ""}. Ele disse: ${fala}`, fala), motivo: resultado };
+  }
+  const rotulo: Record<string, string> = {
+    interessado: "Tem interesse", desconfianca: "Quer saber quem e a GSS", filtro_secretaria: "Respondeu a secretaria ou consultorio",
+  };
+  return { avisar: true, texto: trechoAviso(rotulo[resultado] ? `${rotulo[resultado]}. Ele disse: ${fala}` : fala, fala), motivo: resultado || "sem_classificacao" };
+}

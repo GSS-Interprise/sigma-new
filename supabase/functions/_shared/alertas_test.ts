@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { destinosDaConfig, destinosValidos, foneValido, mostrarFone, normalizarFone, trechoAviso } from "./alertas.ts";
+import { decisaoResposta, destinosDaConfig, destinosValidos, foneValido, mostrarFone, normalizarFone, trechoAviso } from "./alertas.ts";
 
 Deno.test("telefone aceito em qualquer formato e guardado com 55", () => {
   assertEquals(normalizarFone("(48) 99999-0000"), "5548999990000");
@@ -41,4 +41,20 @@ Deno.test("trecho do aviso cabe no parâmetro da Meta", () => {
   assertEquals(trechoAviso("Tenho\ninteresse,\n\n    qual o valor?", "x"), "Tenho interesse, qual o valor?");
   assertEquals(trechoAviso("", "respondeu a mensagem"), "respondeu a mensagem");
   assertEquals(trechoAviso("a".repeat(500), "x").length, 180);
+});
+
+Deno.test("respondeu: recusa não avisa; indicação avisa com o colega; interesse avisa com o resumo", () => {
+  const recusa = decisaoResposta({ resultado: "sem_interesse", trecho: "Não tenho interesse" }, "Não tenho interesse");
+  assertEquals(recusa.avisar, false);
+  assertEquals(decisaoResposta({ resultado: "objecao", objecao_detalhe: "distância" }, "longe").avisar, false);
+  const ind = decisaoResposta({ resultado: "indicacao", indicado: "noivo dela, pediatra", trecho: "Meu noivo é pediatra" }, "x");
+  assertEquals(ind.avisar, true);
+  assertEquals(ind.texto, "Recusou, mas indicou um colega: noivo dela, pediatra. Ele disse: Meu noivo é pediatra");
+  const int = decisaoResposta({ resultado: "interessado", trecho: "Qual o valor\ndo plantão?" }, "x");
+  assertEquals(int.texto, "Tem interesse. Ele disse: Qual o valor do plantão?");
+  // IA fora do ar: avisa com a última fala, como antes (não perde o médico interessado)
+  assertEquals(decisaoResposta(null, "Pode mandar").texto, "Pode mandar");
+  // recusa com indicação (Ana Luiza): a IA devolveu "indicado" ou "sem_interesse" com o indicado preenchido
+  assertEquals(decisaoResposta({ resultado: "indicado", indicado: "noivo, pneumologista" }, "x").motivo, "indicacao");
+  assertEquals(decisaoResposta({ resultado: "sem_interesse", indicado: "noivo, pneumologista" }, "x").avisar, true);
 });
