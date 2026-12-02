@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import { minutosDesde, tempoCurto, useAgora } from "@/components/atendimento/useAtendimento";
+import { PASSO_ROTULO } from "@/components/conversas/useConversas";
 
 type Conversa = {
   conversation_id: string; contato_nome: string; contato_telefone: string; lead_id: string | null;
@@ -55,10 +56,7 @@ const encerrada = (c: Conversa) => !!c.assumido_por?.startsWith("Encerrada pela 
 const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por.startsWith("Nada a responder") || c.assumido_por === "Já no corpo clínico");
 
 type Entendimento = { entendimento: string | null; proximo_passo: string | null };
-const PASSO: Record<string, string> = {
-  passar_para_equipe: "Passar para a equipe", convidar_video: "Chamar para vídeo", encerrar_com_agradecimento: "Agradecer e encerrar",
-  nao_responder: "Nada a responder", responder: "Responder",
-};
+const PASSO = PASSO_ROTULO;
 
 /** O que a IA entendeu de cada conversa (conversa_sugestoes, 02/12). Falha aqui não derruba o Painel. */
 function useEntendimentos(ids: string[]) {

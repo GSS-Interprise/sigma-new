@@ -295,10 +295,10 @@ Deno.serve(async (req) => {
 entendimento, a intenção e o próximo passo.</formato>`, true, espera);
       const e = lerSugestao(g.texto);
       const { data: s } = await svc.from("conversa_sugestoes").insert({
-        conversation_id: conversaId, user_id: null, tipo: "texto", texto_sugerido: "", modelo_ia: g.modelo, motor: g.motor, automatica: true,
+        conversation_id: conversaId, user_id: automatico ? null : userId, tipo: "texto", texto_sugerido: "", modelo_ia: g.modelo, motor: g.motor, automatica: automatico,
         entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
       }).select("id").single();
-      return json({ fora_janela: true, so_entendimento: true, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
+      return json({ fora_janela: true, so_entendimento: true, retomada_pendente: true, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
     };
     if (!modelos.length) return automatico && msgs.some((m) => !m.from_me) ? await soEntender() : json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
     // Retomada (01/12): com o modelo gss_retomada_* aprovado, a IA escreve a resposta de verdade e ela vai no {{2}}.
@@ -306,6 +306,10 @@ entendimento, a intenção e o próximo passo.</formato>`, true, espera);
     const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos, !!conv.lead_id) : null;
     // O cron só sugere fora da janela quando há retomada: o modelo de vaga não responde o que o médico disse.
     if (automatico && !retomada) return msgs.some((m) => !m.from_me) ? await soEntender() : json({ fora_janela: true, pulado: true });
+    // Raul (02/12, Hedicleber): o médico respondeu ao convite e o botão sugeria o MESMO convite de novo. Se a última fala
+    // é dele, o modelo de vaga não responde o que ele disse: sem a retomada aprovada, a IA só diz o que entendeu e o
+    // próximo passo. O convite continua à mão em "Enviar modelo".
+    if (!retomada && msgs.length && !msgs[msgs.length - 1].from_me) return await soEntender();
     if (retomada) {
       const p = promptRetomada(ctx, conversa, retomada);
       const g = await gerar(svc, p.sistema, p.pedido, true, espera);

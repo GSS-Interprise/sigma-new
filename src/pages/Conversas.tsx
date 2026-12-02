@@ -18,7 +18,7 @@ import { SigZapDocumentCard } from "@/components/sigzap/SigZapDocumentCard";
 import { cn } from "@/lib/utils";
 import { motivoLegivel, nomeModelo, nomeProprio, trechoModelo } from "@/lib/textoDono";
 import {
-  registrarEnvioSugestao, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
+  PASSO_ROTULO, registrarEnvioSugestao, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
   type ConversaItem, type FiltroConversa, type Mensagem, type ModeloConversa, type NumeroConversa, type SugestaoResposta,
 } from "@/components/conversas/useConversas";
 
@@ -391,6 +391,14 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
           return;
         }
       }
+      if (!janelaAberta) {
+        // fora das 24 h a rotina já deixou a leitura da IA: mostra sem pedir de novo (e sem abrir o convite)
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, entendimento, proximo_passo")
+          .eq("conversation_id", conversa.id).eq("tipo", "texto").not("proximo_passo", "is", null)
+          .gt("created_at", ultimaMsg.sent_at).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (!vivo) return;
+        if (data) { setSugestao({ id: data.id, texto: "", entendimento: data.entendimento, passo: data.proximo_passo }); return; }
+      }
       if (vivo) sugerir.mutate();
     })();
     return () => { vivo = false; };
@@ -433,6 +441,8 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     },
     onSuccess: (r) => {
       if (r.fora_janela) {
+        // o médico respondeu e o modelo de retomada ainda não foi aprovado: a IA só diz o que entendeu (não repete o convite)
+        if (r.so_entendimento) { setSugestao({ id: r.sugestao_id, texto: "", entendimento: r.entendimento, passo: r.proximo_passo }); return; }
         if (!r.modelo_sugerido) { toast.info("Este número não tem modelo aprovado para retomar a conversa."); return; }
         setModeloSugerido({ id: r.sugestao_id, template_id: r.modelo_sugerido.template_id, motivo: r.modelo_sugerido.motivo, valores: r.modelo_sugerido.valores });
         setModeloAberto(true);
@@ -573,6 +583,16 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
           </p>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
+            {sugestao && !sugestao.texto && (sugestao.entendimento || sugestao.passo) && (
+              <p className="flex w-full min-w-0 items-start gap-1 text-xs text-muted-foreground">
+                <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="min-w-0">
+                  {sugestao.entendimento && <><span className="font-medium text-foreground">A IA entendeu:</span> {sugestao.entendimento} </>}
+                  {sugestao.passo && <><span className="font-medium text-foreground">Próximo passo:</span> {PASSO_ROTULO[sugestao.passo] ?? sugestao.passo}. </>}
+                  O modelo que leva a resposta em texto livre ainda espera aprovação da Meta; o convite repetiria a pergunta que ele já respondeu.
+                </span>
+              </p>
+            )}
             <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
               <Clock className="h-4 w-4 shrink-0" />
               {ultimaDoMedico ? "O médico não escreve há mais de 24 h." : "O médico ainda não respondeu."} A Meta só deixa mandar um modelo aprovado.

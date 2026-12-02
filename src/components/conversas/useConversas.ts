@@ -197,6 +197,15 @@ export type SugestaoResposta = {
   entendimento?: string | null;
   intencao?: string | null;
   proximo_passo?: string | null;
+  /** fora das 24 h com o médico esperando e sem o modelo de retomada aprovado: só a leitura da IA, sem modelo */
+  so_entendimento?: boolean;
+  retomada_pendente?: boolean;
+};
+
+/** Rótulo do próximo passo que a IA propõe (playbook_prospeccao.ts). */
+export const PASSO_ROTULO: Record<string, string> = {
+  passar_para_equipe: "Passar para a equipe", convidar_video: "Chamar para vídeo", encerrar_com_agradecimento: "Agradecer e encerrar",
+  nao_responder: "Nada a responder", responder: "Responder",
 };
 
 /** Mede a sugestão: o que foi enviado e se saiu igual ao sugerido. Falha aqui não pode atrapalhar o envio. */
