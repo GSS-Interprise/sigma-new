@@ -32,8 +32,10 @@ type Conversa = {
 type Coluna = "ia" | "quente" | "esperando" | "contato";
 const COLUNAS: { id: Coluna; titulo: string; sub: string; icone: typeof Bot; cor: string }[] = [
   { id: "ia", titulo: "IA atendendo", sub: "A IA está conversando", icone: Bot, cor: "border-t-sky-500" },
-  { id: "quente", titulo: "Lead quente", sub: "Mostrou interesse: alguém precisa assumir", icone: Flame, cor: "border-t-red-500" },
-  { id: "esperando", titulo: "Esperando a equipe", sub: "O contato escreveu e ninguém respondeu", icone: MessageCircle, cor: "border-t-amber-500" },
+  // Raul (02/12): "qual a diferença?". Quente = quer a vaga e ninguém assumiu (prioridade); Esperando = escreveu outra
+  // coisa (dúvida, pergunta) e ninguém respondeu. Recusa e resposta automática não ficam em nenhuma das duas.
+  { id: "quente", titulo: "Lead quente", sub: "Quer a vaga e ninguém assumiu", icone: Flame, cor: "border-t-red-500" },
+  { id: "esperando", titulo: "Esperando a equipe", sub: "Perguntou algo e ninguém respondeu", icone: MessageCircle, cor: "border-t-amber-500" },
   { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa, ou a IA encerrou", icone: UserCheck, cor: "border-t-emerald-600" },
 ];
 
@@ -50,7 +52,7 @@ const RESULTADO: Record<string, string> = {
 
 // assumido_por também carrega situações que não são pessoa (ver conversas_painel_base_bruto)
 const encerrada = (c: Conversa) => !!c.assumido_por?.startsWith("Encerrada pela IA");
-const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por === "Já no corpo clínico");
+const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por.startsWith("Nada a responder") || c.assumido_por === "Já no corpo clínico");
 
 type Entendimento = { entendimento: string | null; proximo_passo: string | null };
 const PASSO: Record<string, string> = {
@@ -328,6 +330,22 @@ function Sugestao({ c, ent }: { c: Conversa; ent: Entendimento | null }) {
       <div className="mt-2 rounded-md bg-muted/60 p-2">
         <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><Sparkles className="h-3.5 w-3.5" /> Nada a responder agora</p>
         {entendeu}
+      </div>
+    );
+  }
+  // Fora das 24 h da Meta só sai modelo aprovado: a IA não escreve texto, mas diz o que entendeu e o próximo passo.
+  if (!texto && e?.entendimento) {
+    return (
+      <div className="mt-2 rounded-md bg-muted/60 p-2">
+        <p className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+          <span className="flex shrink-0 items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> Fora das 24 h</span>
+          {e.proximo_passo && <span className="min-w-0 truncate rounded-full bg-background px-2 py-0.5 text-[11px] text-foreground">{PASSO[e.proximo_passo] ?? e.proximo_passo}</span>}
+        </p>
+        {entendeu}
+        <Link to={`/conversas?conversa=${c.conversation_id}`}
+          className="mt-1.5 inline-flex h-8 items-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-muted">
+          Abrir e mandar modelo
+        </Link>
       </div>
     );
   }

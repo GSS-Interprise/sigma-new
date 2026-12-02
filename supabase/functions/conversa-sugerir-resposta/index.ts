@@ -286,12 +286,26 @@ Deno.serve(async (req) => {
     const { data: lista, error: erroLista } = await usr.rpc("conversa_modelos", { p_conversation_id: conversaId });
     if (erroLista) throw new Error(erroLista.message);
     const modelos = (lista || []) as ModeloAprovado[];
-    if (!modelos.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null, ...(automatico ? { pulado: true } : {}) });
+    // Rotina, fora da janela e sem modelo de retomada (02/12: 124 de 144 cartões do Painel): nenhuma mensagem pode sair, mas
+    // a IA lê e diz o que entendeu. Recusa, resposta automática e "nada a responder" saem da espera do Painel.
+    const soEntender = async () => {
+      const p = promptTexto(ctx, conversa);
+      const g = await gerar(svc, p.sistema, `${p.pedido}
+<formato>A janela de 24 h da Meta fechou e não há modelo para responder com texto livre: devolva "texto" vazio. Só o
+entendimento, a intenção e o próximo passo.</formato>`, true, espera);
+      const e = lerSugestao(g.texto);
+      const { data: s } = await svc.from("conversa_sugestoes").insert({
+        conversation_id: conversaId, user_id: null, tipo: "texto", texto_sugerido: "", modelo_ia: g.modelo, motor: g.motor, automatica: true,
+        entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
+      }).select("id").single();
+      return json({ fora_janela: true, so_entendimento: true, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
+    };
+    if (!modelos.length) return automatico && msgs.some((m) => !m.from_me) ? await soEntender() : json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
     // Retomada (01/12): com o modelo gss_retomada_* aprovado, a IA escreve a resposta de verdade e ela vai no {{2}}.
     // contato com cadastro de médico (lead) recebe o texto com "Dr(a)."; sem cadastro, o genérico
     const retomada = msgs.some((m) => !m.from_me) ? modeloDeRetomada(modelos, !!conv.lead_id) : null;
     // O cron só sugere fora da janela quando há retomada: o modelo de vaga não responde o que o médico disse.
-    if (automatico && !retomada) return json({ fora_janela: true, pulado: true });
+    if (automatico && !retomada) return msgs.some((m) => !m.from_me) ? await soEntender() : json({ fora_janela: true, pulado: true });
     if (retomada) {
       const p = promptRetomada(ctx, conversa, retomada);
       const g = await gerar(svc, p.sistema, p.pedido, true, espera);
