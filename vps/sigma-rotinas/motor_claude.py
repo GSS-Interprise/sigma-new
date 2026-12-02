@@ -25,6 +25,9 @@ VALIDADE_DIAS = 365
 # Modelo (26/11, Raul: "modelo mais barato, para economizar a cota"): Haiku 5.5. Nome completo, porque o alias
 # "haiku" do Claude Code 2.1.323 ainda cai no Haiku 4.5. Teste na VPS: 5 s por resposta.
 MODELO = "claude-haiku-5-5"
+# Sugestão de resposta (02/12, reunião com Heron: "a resposta sugerida é péssima, mete uma IA mais inteligente"): o
+# Haiku não entendia a conversa. A sugestão usa o Sonnet; o resto continua no Haiku por causa da cota.
+MODELO_SUGESTAO = "claude-sonnet-5-5"
 
 ERROS = {
     "sem-claude": "O Claude Code não foi encontrado na VPS.",
@@ -157,7 +160,7 @@ def json_da_resposta(saida):
 LIMITE_PERGUNTA_BYTES = 120_000
 
 
-def _perguntar_json(instrucoes, pedido, tempo):
+def _perguntar_json(instrucoes, pedido, tempo, modelo=MODELO):
     """Uma pergunta ao Claude pelo Hermes, sem ferramenta nenhuma; devolve o primeiro objeto JSON da resposta."""
     token = _token()
     if not token:
@@ -169,7 +172,7 @@ def _perguntar_json(instrucoes, pedido, tempo):
         raise RuntimeError("pedido grande demais para o Hermes")
     # A pergunta vai pela entrada padrão (como no login): como argumento direto ficaria no comando montado pelo worker.
     cod, saida = _como_usuario(
-        ["bash", "-c", f'exec "{HERMES}" chat -Q --provider {PROVEDOR} -m {MODELO} -q "$(cat)"'],
+        ["bash", "-c", f'exec "{HERMES}" chat -Q --provider {PROVEDOR} -m {modelo} -q "$(cat)"'],
         entrada=pergunta, tempo=tempo, env_extra={"CLAUDE_CODE_OAUTH_TOKEN": token},
     )
     if cod is None:
@@ -206,9 +209,9 @@ def sugerir_resposta(payload):
     O pedido leva a conversa com o médico: o payload sai da fila no rotina_concluir, a fila esconde este tipo da tela
     e a edge apaga o resultado depois de ler. Nada é gravado em disco nem no log."""
     instrucoes = str((payload or {}).get("instrucoes") or "").strip()
-    pedido = str((payload or {}).get("pedido") or "").strip()[:12000]
+    pedido = str((payload or {}).get("pedido") or "").strip()[:24000]
     if str((payload or {}).get("formato") or "texto") == "json":
-        return {"json": _perguntar_json(instrucoes, pedido, 60)}
+        return {"json": _perguntar_json(instrucoes, pedido, 80, MODELO_SUGESTAO)}
     token = _token()
     if not token:
         raise RuntimeError("sem-login")

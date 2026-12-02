@@ -4,6 +4,8 @@
 // Decisão: cobrar a pessoa ou abrir a conversa. Topo: urgentes, esperando, lead quente sem dono e fechados em 30 dias;
 // filtros de espera (parados 24 h / 48 h / 7 dias); colunas por etapa com um cartão por conversa (nome, última
 // mensagem, tempo e selo, resumo da IA). Dados: conversas_painel() — as mesmas regras de "esperando" do Tempo de resposta.
+// 02/12 (críticas do Heron na reunião de 01/12): o cartão mostra o que a IA entendeu da conversa e o próximo passo; recusa
+// que a IA encerrou sai da espera; quem assumiu aparece como quem está devendo a resposta.
 import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -32,7 +34,7 @@ const COLUNAS: { id: Coluna; titulo: string; sub: string; icone: typeof Bot; cor
   { id: "ia", titulo: "IA atendendo", sub: "A IA está conversando", icone: Bot, cor: "border-t-sky-500" },
   { id: "quente", titulo: "Lead quente", sub: "Mostrou interesse: alguém precisa assumir", icone: Flame, cor: "border-t-red-500" },
   { id: "esperando", titulo: "Esperando a equipe", sub: "O contato escreveu e ninguém respondeu", icone: MessageCircle, cor: "border-t-amber-500" },
-  { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa", icone: UserCheck, cor: "border-t-emerald-600" },
+  { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa, ou a IA encerrou", icone: UserCheck, cor: "border-t-emerald-600" },
 ];
 
 type Filtro = "todas" | "urgentes" | "esperando" | "24h" | "48h" | "7d";
@@ -45,6 +47,33 @@ const RESULTADO: Record<string, string> = {
   interessado: "Interessado", indicacao: "Indicou um colega", objecao: "Tem uma objeção", sem_interesse: "Sem interesse",
   fora_do_perfil: "Fora do perfil", contato_errado: "Número errado", filtro_secretaria: "Secretária", desconfianca: "Desconfiou",
 };
+
+// assumido_por também carrega situações que não são pessoa (ver conversas_painel_base_bruto)
+const encerrada = (c: Conversa) => !!c.assumido_por?.startsWith("Encerrada pela IA");
+const situacao = (c: Conversa) => !!c.assumido_por && (encerrada(c) || c.assumido_por.startsWith("Respondido por") || c.assumido_por === "Já no corpo clínico");
+
+type Entendimento = { entendimento: string | null; proximo_passo: string | null };
+const PASSO: Record<string, string> = {
+  passar_para_equipe: "Passar para a equipe", convidar_video: "Chamar para vídeo", encerrar_com_agradecimento: "Agradecer e encerrar",
+  nao_responder: "Nada a responder", responder: "Responder",
+};
+
+/** O que a IA entendeu de cada conversa (conversa_sugestoes, 02/12). Falha aqui não derruba o Painel. */
+function useEntendimentos(ids: string[]) {
+  return useQuery({
+    queryKey: ["conversas-painel-entendimentos", ids.join(",")],
+    enabled: ids.length > 0,
+    queryFn: async () => {
+      const mapa = new Map<string, Entendimento>();
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, entendimento, proximo_passo").in("id", ids.slice(i, i + 150));
+        for (const r of (data || []) as ({ id: string } & Entendimento)[]) mapa.set(r.id, r);
+      }
+      return mapa;
+    },
+    staleTime: 55_000,
+  });
+}
 
 const quente = (c: Conversa) => !c.assumido_por && (c.etapa_lead === "quente" || c.resultado === "interessado");
 const colunaDe = (c: Conversa): Coluna => (quente(c) ? "quente" : c.ia_atuando ? "ia" : c.esperando_desde ? "esperando" : "contato");
@@ -95,7 +124,9 @@ export default function PainelConversas() {
   const espera = (c: Conversa) => (c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : 0);
   // Urgente = passou de 6× a meta do contato (o mesmo vermelho do Tempo de resposta quando a regra não tem aviso de coordenação).
   const urgente = (c: Conversa) => !!c.esperando_desde && !c.ia_atuando && espera(c) >= c.meta_min * 6;
-  const donoDe = (c: Conversa) => c.assumido_por || c.dono_numero || (c.fonte === "zenvia" ? "Zenvia" : "Sem dono");
+  const donoDe = (c: Conversa) => (!situacao(c) && c.assumido_por) || c.dono_numero || (c.fonte === "zenvia" ? "Zenvia" : "Sem dono");
+  const idsSugestao = useMemo(() => todas.map((c) => c.sugestao_id).filter(Boolean).sort() as string[], [todas]);
+  const entendimentos = useEntendimentos(idsSugestao);
 
   const donos = useMemo(() => [...new Set(todas.map(donoDe))].sort((a, b) => a.localeCompare(b)), [todas]);
   const visiveis = useMemo(() => {
@@ -120,6 +151,7 @@ export default function PainelConversas() {
     // Quem espera há mais tempo primeiro; nas outras colunas, a conversa mais recente primeiro.
     g.esperando.sort((a, b) => espera(b) - espera(a));
     g.quente.sort((a, b) => espera(b) - espera(a) || b.ultima_em.localeCompare(a.ultima_em));
+    g.contato.sort((a, b) => Number(encerrada(a)) - Number(encerrada(b))); // encerradas pela IA vão para o fim
     return g;
   }, [visiveis, agora]);
 
@@ -206,7 +238,8 @@ export default function PainelConversas() {
                       : itens.length === 0
                         ? <p className="px-2 py-6 text-center text-sm text-muted-foreground">Nenhuma conversa aqui com estes filtros.</p>
                         : itens.slice(0, 150).map((c) => (
-                          <Cartao key={c.conversation_id ?? `z-${c.contato_telefone}`} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)} />
+                          <Cartao key={c.conversation_id ?? `z-${c.contato_telefone}`} c={c} agora={agora} urgente={urgente(c)} quente={quente(c)} dono={donoDe(c)}
+                            ent={c.sugestao_id ? entendimentos.data?.get(c.sugestao_id) ?? null : null} />
                         ))}
                     {!painel.isLoading && itens.length > 150 && (
                       <p className="px-2 py-2 text-center text-xs text-muted-foreground">Mostrando 150 de {itens.length}. Use os filtros para achar o resto.</p>
@@ -222,9 +255,11 @@ export default function PainelConversas() {
   );
 }
 
-function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date; urgente: boolean; quente: boolean; dono: string }) {
+function Cartao({ c, agora, urgente, quente, dono, ent }: { c: Conversa; agora: Date; urgente: boolean; quente: boolean; dono: string; ent: Entendimento | null }) {
   const esperaMin = c.esperando_desde ? minutosDesde(c.esperando_desde, agora) : null;
   const tempo = esperaMin !== null ? `espera há ${tempoCurto(esperaMin)}` : tempoCurto(minutosDesde(c.ultima_em, agora));
+  // Heron: "se o Danilo demorar 6 horas, tem que aparecer que o Danilo está demorando 6 horas"
+  const devendo = esperaMin !== null && c.assumido_por && !situacao(c) ? c.assumido_por.split(" ")[0] : null;
   const resumo = c.resumo || (c.objecao ? `Objeção: ${c.objecao}` : null);
   // Conversa da Zenvia não abre no Sigma (a resposta é dada na Zenvia): o cartão só informa.
   const classe = cn("rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", c.fonte === "sigma" && "hover:border-primary/60",
@@ -245,14 +280,16 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         {urgente && <span className="rounded-full bg-red-600 px-2 py-0.5 font-medium text-white">Urgente</span>}
         {quente && <span className="rounded-full bg-orange-100 px-2 py-0.5 font-medium text-orange-800">Quente</span>}
-        {c.resultado && !quente && <span className="rounded-full bg-muted px-2 py-0.5">{RESULTADO[c.resultado] ?? c.resultado}</span>}
+        {devendo && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">{devendo} deve a resposta</span>}
+        {situacao(c) && <span className="rounded-full bg-muted px-2 py-0.5 font-medium">{c.assumido_por}</span>}
+        {c.resultado && !quente && !encerrada(c) && <span className="rounded-full bg-muted px-2 py-0.5">{RESULTADO[c.resultado] ?? c.resultado}</span>}
         {c.fonte === "zenvia"
           ? <span className="rounded-full bg-violet-100 px-2 py-0.5 font-medium text-violet-800">Zenvia</span>
           : <span className="truncate text-muted-foreground" title={`Número final ${c.numero.slice(-4)}`}>{dono}{c.campanha ? ` · ${c.campanha}` : ""}</span>}
       </div>
       {resumo && <p className="mt-2 line-clamp-2 border-t pt-2 text-xs italic text-muted-foreground">{resumo}</p>}
     </Corpo>
-    {c.fonte === "sigma" && c.esperando_desde && <Sugestao c={c} />}
+    {c.fonte === "sigma" && c.esperando_desde && <Sugestao c={c} ent={ent} />}
     </div>
   );
 }
@@ -262,24 +299,45 @@ function Cartao({ c, agora, urgente, quente, dono }: { c: Conversa; agora: Date;
  * cada 5 min; sem sugestão ainda, o botão gera na hora (a mesma edge do botão de Conversas). Nada é enviado daqui:
  * "Abrir e enviar" leva o texto para a caixa da conversa, onde a pessoa revisa e manda.
  */
-function Sugestao({ c }: { c: Conversa }) {
+function Sugestao({ c, ent }: { c: Conversa; ent: Entendimento | null }) {
   const gerar = useMutation({
     mutationFn: async () => {
       const { data, error } = await supabase.functions.invoke("conversa-sugerir-resposta", { body: { conversation_id: c.conversation_id } });
       if (error) throw new Error("Não consegui sugerir agora. Tente de novo.");
-      if (data?.fora_janela) throw new Error("Fora da janela de 24 h: abra a conversa para escolher um modelo.");
-      return { id: data?.sugestao_id as string | null, texto: String(data?.texto || "").trim() };
+      if (data?.fora_janela && !data?.modelo_sugerido) throw new Error("Fora da janela de 24 h: abra a conversa para escolher um modelo.");
+      return {
+        id: data?.sugestao_id as string | null,
+        texto: String(data?.texto ?? data?.modelo_sugerido?.valores?.["2"] ?? "").trim(),
+        ent: { entendimento: data?.entendimento ?? null, proximo_passo: data?.proximo_passo ?? null } as Entendimento,
+      };
     },
   });
-  const texto = gerar.data?.texto || c.sugestao_texto;
+  // Modelo da Meta guardado sem os campos preenchidos ("Olá, Dr(a). {{1}}...") não é resposta: vale como sem sugestão.
+  const salvo = c.sugestao_texto && !/\{\{\d+\}\}/.test(c.sugestao_texto) ? c.sugestao_texto : null;
+  const texto = gerar.data ? gerar.data.texto : salvo;
   const id = gerar.data?.id || c.sugestao_id;
+  const e = gerar.data?.ent ?? ent;
+  const entendeu = e?.entendimento ? (
+    <p className="mt-1 line-clamp-3 text-xs text-muted-foreground" title={e.entendimento}>
+      <span className="font-medium text-foreground">A IA entendeu: </span>{e.entendimento}
+    </p>
+  ) : null;
+  // A IA leu e concluiu que não há o que responder (resposta automática, "ok", a GSS já perguntou e espera o médico)
+  if (id && !texto && e?.proximo_passo === "nao_responder") {
+    return (
+      <div className="mt-2 rounded-md bg-muted/60 p-2">
+        <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground"><Sparkles className="h-3.5 w-3.5" /> Nada a responder agora</p>
+        {entendeu}
+      </div>
+    );
+  }
   if (!texto) {
     return (
       <div className="mt-2 border-t pt-2">
         <button type="button" onClick={() => gerar.mutate()} disabled={gerar.isPending}
           className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-primary hover:bg-primary/10 disabled:opacity-60">
           {gerar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-          {gerar.isPending ? "A IA está escrevendo…" : "Sugerir resposta"}
+          {gerar.isPending ? "A IA está lendo a conversa…" : "Sugerir resposta"}
         </button>
         {gerar.isError && <p className="mt-1 text-xs text-red-700">{(gerar.error as Error).message}</p>}
       </div>
@@ -287,7 +345,13 @@ function Sugestao({ c }: { c: Conversa }) {
   }
   return (
     <div className="mt-2 rounded-md bg-primary/5 p-2">
-      <p className="flex items-center gap-1 text-xs font-medium text-primary"><Sparkles className="h-3.5 w-3.5" /> Sugestão da IA</p>
+      <p className="flex items-center justify-between gap-2 text-xs font-medium text-primary">
+        <span className="flex shrink-0 items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> Sugestão da IA</span>
+        {e?.proximo_passo && e.proximo_passo !== "responder" && (
+          <span className="min-w-0 truncate rounded-full bg-background px-2 py-0.5 text-[11px] text-foreground">{PASSO[e.proximo_passo] ?? e.proximo_passo}</span>
+        )}
+      </p>
+      {entendeu}
       <p className="mt-1 line-clamp-3 text-xs text-foreground">{texto}</p>
       <Link to={`/conversas?conversa=${c.conversation_id}${id ? `&sugestao=${id}` : ""}`}
         className="mt-1.5 inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">

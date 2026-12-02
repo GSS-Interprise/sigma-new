@@ -193,6 +193,10 @@ export type SugestaoResposta = {
   modelo_sugerido?: { template_id: string; friendly_name: string; motivo: string | null; valores?: Record<string, string> } | null;
   motor?: "claude" | "gemini" | null;
   sugestao_id: string | null;
+  /** o que a IA entendeu da conversa e o próximo passo (02/12); "nao_responder" vem com texto vazio */
+  entendimento?: string | null;
+  intencao?: string | null;
+  proximo_passo?: string | null;
 };
 
 /** Mede a sugestão: o que foi enviado e se saiu igual ao sugerido. Falha aqui não pode atrapalhar o envio. */

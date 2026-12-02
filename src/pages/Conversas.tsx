@@ -331,19 +331,20 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const caixaRef = useRef<HTMLTextAreaElement | null>(null);
   // Sugestão que está na caixa: no envio, a medição compara o texto enviado com o sugerido (conversa_sugestoes).
   // rascunhoIa: o texto é o rascunho da IA da campanha (modo rascunho); enviá-lo não tira a IA da conversa
-  const [sugestao, setSugestao] = useState<{ id: string | null; texto: string; rascunhoIa?: boolean } | null>(null);
+  // entendimento (02/12): o que a IA entendeu da conversa; vem junto da sugestão e aparece acima da caixa
+  const [sugestao, setSugestao] = useState<{ id: string | null; texto: string; rascunhoIa?: boolean; entendimento?: string | null; passo?: string | null } | null>(null);
   const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null; valores?: Record<string, string> } | null>(null);
   const [modeloAberto, setModeloAberto] = useState(false);
   // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
   useEffect(() => {
     if (!sugestaoInicial) return;
     let vivo = true;
-    (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, sent_at")
+    (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, sent_at, entendimento, proximo_passo")
       .eq("id", sugestaoInicial).eq("conversation_id", conversa.id).maybeSingle()
-      .then(({ data }: { data: { id: string; texto_sugerido: string; tipo: string; sent_at: string | null } | null }) => {
+      .then(({ data }: { data: { id: string; texto_sugerido: string; tipo: string; sent_at: string | null; entendimento: string | null; proximo_passo: string | null } | null }) => {
         if (!vivo || !data || !["texto", "ia_campanha"].includes(data.tipo) || data.sent_at) return;
         setTexto(data.texto_sugerido);
-        setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha" });
+        setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha", entendimento: data.entendimento, passo: data.proximo_passo });
       });
     return () => { vivo = false; };
   }, [sugestaoInicial, conversa.id]);
@@ -375,13 +376,18 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     let vivo = true;
     (async () => {
       if (janelaAberta) {
-        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo")
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, entendimento, proximo_passo")
           .eq("conversation_id", conversa.id).is("sent_at", null).in("tipo", ["texto", "ia_campanha"])
           .gt("created_at", ultimaMsg.sent_at).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (!vivo) return;
         if (data?.texto_sugerido) {
           setTexto((atual) => atual || data.texto_sugerido);
-          setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha" });
+          setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha", entendimento: data.entendimento, passo: data.proximo_passo });
+          return;
+        }
+        // A IA já leu e concluiu que não há o que responder: mostra o porquê e não pede de novo.
+        if (data?.proximo_passo === "nao_responder") {
+          setSugestao({ id: data.id, texto: "", entendimento: data.entendimento, passo: data.proximo_passo });
           return;
         }
       }
@@ -433,9 +439,13 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
         return;
       }
       const t = (r.texto || "").trim();
+      if (!t && r.proximo_passo === "nao_responder") {
+        setSugestao({ id: r.sugestao_id, texto: "", entendimento: r.entendimento, passo: r.proximo_passo });
+        return;
+      }
       if (!t) { toast.error("A IA voltou sem texto. Tente de novo."); return; }
       setTexto(t);
-      setSugestao({ id: r.sugestao_id, texto: t });
+      setSugestao({ id: r.sugestao_id, texto: t, entendimento: r.entendimento, passo: r.proximo_passo });
       requestAnimationFrame(() => {
         const el = caixaRef.current;
         if (el) { el.focus(); el.setSelectionRange(t.length, t.length); }
@@ -537,8 +547,12 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
             <BotaoSugerir liberado={sugestaoLiberada} carregando={sugerir.isPending} onClick={() => sugerir.mutate()} rotulo="Sugerir resposta" compacto />
             <div className="min-w-0 flex-1">
               {sugestao && (
-                <p className="mb-1 flex items-center gap-1 text-xs text-muted-foreground">
-                  <Sparkles className="h-3 w-3 shrink-0" /> Sugestão da IA. Revise antes de enviar.
+                <p className="mb-1 flex items-start gap-1 text-xs text-muted-foreground">
+                  <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+                  <span className="min-w-0">
+                    {sugestao.texto ? "Sugestão da IA. Revise antes de enviar." : "A IA leu a conversa: nada a responder agora."}
+                    {sugestao.entendimento && <> <span className="font-medium text-foreground">Entendeu:</span> {sugestao.entendimento}</>}
+                  </span>
                 </p>
               )}
               <Textarea ref={caixaRef} value={texto} rows={sugestao ? 3 : 1}

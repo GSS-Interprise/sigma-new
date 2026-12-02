@@ -15,15 +15,16 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { briefingPublico, regrasDaCampanha } from "../_shared/sigilo.ts";
 import { transcreverEGravar } from "../_shared/transcrever_audio.ts";
+import { REGIAO_SEM_VALOR } from "../_shared/playbook_prospeccao.ts";
 import {
-  type Contexto, escolhaDoModelo, janelaAberta, lerUsosLiberados, limparSugestao, type MensagemConversa, type ModeloAprovado,
+  type Contexto, escolhaDoModelo, janelaAberta, lerSugestao, lerUsosLiberados, limparSugestao, type MensagemConversa, type ModeloAprovado,
   modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel, transcricao, usoDoNumero,
 } from "./logica.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json; charset=utf-8" } });
 const MODELOS_IA = ["gemini-3.5-flash", "gemini-3.5-flash-lite"];
-const ULTIMAS = 30;
+const ULTIMAS = 40;
 
 // Mesma troca de modelo das outras edges de IA: 404/429/503 passa para a reserva; outro erro para na hora.
 // 20 s por modelo: o flash às vezes passa de 40 s no primeiro pedido (17/11) e a tela não pode ficar presa.
@@ -65,7 +66,10 @@ async function gemini(sistema: string, pedido: string, jsonOut: boolean): Promis
 // deno-lint-ignore no-explicit-any
 type Svc = any;
 const TIPO_CLAUDE = "ia_claude_sugerir_resposta";
-const ESPERA_CLAUDE_MS = 25_000;
+// 02/12: a sugestão passou para o Sonnet (o Haiku "não entendia a conversa"). O Sonnet leva uns 15-30 s com o
+// contexto novo: o botão espera 45 s e a rotina automática (ninguém olhando) 70 s antes de cair no Gemini.
+const ESPERA_CLAUDE_MS = 45_000;
+const ESPERA_CLAUDE_AUTO_MS = 70_000;
 
 // O Claude está ligado? Mesma leitura de campanha-assistente-ia: vale o último pedido do motor que terminou. Sem
 // login nenhum a edge vai direto ao Gemini, sem esperar a VPS.
@@ -86,13 +90,13 @@ async function claudeLigado(svc: Svc): Promise<boolean> {
 // Pede ao worker da VPS (laço rápido) e espera até 25 s: a pessoa está olhando a tela. null = cai no Gemini.
 // O pedido leva a conversa com o médico: a fila esconde este tipo da tela, o worker apaga o payload ao concluir e
 // aqui o resultado é apagado logo depois de lido (LGPD; migração 20261125110000).
-async function pedirAoClaude(svc: Svc, sistema: string, pedido: string, jsonOut: boolean): Promise<string | null> {
+async function pedirAoClaude(svc: Svc, sistema: string, pedido: string, jsonOut: boolean, esperaMs = ESPERA_CLAUDE_MS): Promise<string | null> {
   const { data: id, error } = await svc.rpc("rotina_pedir", {
     p_tipo: TIPO_CLAUDE, p_payload: { instrucoes: sistema, pedido, formato: jsonOut ? "json" : "texto" },
   });
   if (error || !id) return null;
   const limpar = () => svc.from("rotina_pedidos").update({ payload: {}, resultado: null }).eq("id", id).then(() => null, () => null);
-  const limite = Date.now() + ESPERA_CLAUDE_MS;
+  const limite = Date.now() + esperaMs;
   while (Date.now() < limite) {
     await new Promise((r) => setTimeout(r, 1500));
     const { data: p } = await svc.from("rotina_pedidos").select("status, resultado").eq("id", id).single();
@@ -113,10 +117,10 @@ async function pedirAoClaude(svc: Svc, sistema: string, pedido: string, jsonOut:
 type Resposta = { texto: string; motor: "claude" | "gemini"; modelo: string | null };
 
 /** Claude primeiro (quando há login), Gemini de reserva. */
-async function gerar(svc: Svc, sistema: string, pedido: string, jsonOut: boolean): Promise<Resposta> {
+async function gerar(svc: Svc, sistema: string, pedido: string, jsonOut: boolean, esperaMs = ESPERA_CLAUDE_MS): Promise<Resposta> {
   if (await claudeLigado(svc).catch(() => false)) {
-    const t = await pedirAoClaude(svc, sistema, pedido, jsonOut).catch(() => null);
-    if (t && t.trim()) return { texto: t, motor: "claude", modelo: "claude-haiku-5-5 (hermes)" };
+    const t = await pedirAoClaude(svc, sistema, pedido, jsonOut, esperaMs).catch(() => null);
+    if (t && t.trim()) return { texto: t, motor: "claude", modelo: jsonOut ? "claude-sonnet-5-5 (hermes)" : "claude-haiku-5-5 (hermes)" };
   }
   const g = await gemini(sistema, pedido, jsonOut);
   return { texto: g.texto, motor: "gemini", modelo: g.modelo };
@@ -169,15 +173,29 @@ Deno.serve(async (req) => {
     return json({ error: "Sugestão de resposta liberada só para números de prospecção até o ok de LGPD.", codigo: "uso_nao_liberado", uso }, 403);
   }
 
-  // Últimas 30 mensagens (desc no banco, cronológica no prompt). Desempate por id para a ordem não variar.
-  const { data: ultimas } = await svc.from("sigzap_messages")
-    .select("id, from_me, message_text, message_type, media_caption, media_url, media_mime_type, transcricao, sent_at")
-    .eq("conversation_id", conversaId).order("sent_at", { ascending: false }).order("id", { ascending: false }).limit(ULTIMAS);
-  const msgs = ((ultimas || []) as (MensagemConversa & { id: string; media_url: string | null; media_mime_type: string | null })[]).slice().reverse();
+  // Conversa unificada (02/12): o mesmo telefone em todos os números da GSS (campanha, Duda, Vini, Zenvia). A IA lia só
+  // o número aberto e sugeria coisa já respondida em outro. Cada linha diz quem falou: pessoa, IA da campanha ou celular.
+  const { data: unif } = await svc.rpc("conversa_unificada", { p_conversation_id: conversaId, p_antes: null, p_limite: ULTIMAS });
+  type Linha = MensagemConversa & { id: string; conversation_id: string; numero_nome: string | null; sent_by_user_id: string | null; origem: string | null; media_url: string | null; media_mime_type: string | null };
+  const msgs = ((unif || []) as Linha[]).slice().reverse();
+  const autores = [...new Set(msgs.map((m) => m.sent_by_user_id).filter(Boolean))] as string[];
+  const { data: perfis } = autores.length ? await svc.from("profiles").select("id, nome_completo").in("id", autores) : { data: [] };
+  const nomeDe = new Map(((perfis || []) as { id: string; nome_completo: string | null }[]).map((x) => [x.id, primeiroNome(x.nome_completo)]));
+  const varios = new Set(msgs.map((m) => m.conversation_id)).size > 1;
+  for (const m of msgs) {
+    const numero = varios && m.numero_nome ? `, pelo número ${m.numero_nome}` : "";
+    if (!m.from_me) m.quem = `Médico${numero}`;
+    else {
+      const quem = m.sent_by_user_id ? nomeDe.get(m.sent_by_user_id) || "equipe"
+        : m.origem === "claude_mcp" ? "Claude dos sócios" : ["ia", "campanha", "cadencia"].includes(String(m.origem || "")) ? "IA da campanha" : "equipe";
+      m.quem = `GSS (${quem}${numero})`;
+    }
+  }
   // Áudio do médico ainda sem transcrição (a fila do cron roda a cada 2 min): transcreve agora, para a IA não sugerir às cegas.
   await Promise.all(msgs.filter((m) => !m.from_me && m.message_type === "audio" && m.media_url && !m.transcricao).slice(-3)
     .map(async (m) => { m.transcricao = await transcreverEGravar(svc, { id: m.id, media_url: m.media_url!, media_mime_type: m.media_mime_type }); }));
-  const ultimaDoContato = [...msgs].reverse().find((m) => !m.from_me)?.sent_at || null;
+  // Janela de 24 h é por número (regra da Meta): vale a última fala do médico NESTA conversa.
+  const ultimaDoContato = [...msgs].reverse().find((m) => !m.from_me && m.conversation_id === conversaId)?.sent_at || null;
   const aberta = janelaAberta(conv.service_window_expires_at, ultimaDoContato);
   if (aberta && !msgs.length) return json({ error: "A conversa ainda não tem mensagens para a IA ler." }, 422);
   // Automático fora da janela só segue se o número tiver o modelo de retomada aprovado (decidido mais abaixo).
@@ -185,39 +203,81 @@ Deno.serve(async (req) => {
   // Contexto: cadastro do contato, campanha mais recente dele (briefing sem o que é sigiloso) e quem vai enviar.
   let contato: Contexto["contato"] = null;
   let campanha: Contexto["campanha"] = null;
+  const situacao: string[] = [];
+  const convIds = [...new Set(msgs.map((m) => m.conversation_id).concat(conversaId))];
   if (conv.lead_id) {
-    const [{ data: lead }, { data: cl }] = await Promise.all([
+    // A campanha DESTA conversa (campanha_leads.conversa_id); sem ela, a mais recente do lead.
+    const sel = "status, assumido_por, humano_assumiu, conversa_id, campanhas(nome, status, briefing_ia)";
+    const [{ data: lead }, { data: daConversa }, { data: recente }] = await Promise.all([
       svc.from("leads").select("nome, especialidade, cidade, uf").eq("id", conv.lead_id).maybeSingle(),
-      svc.from("campanha_leads").select("campanhas(nome, briefing_ia)").eq("lead_id", conv.lead_id)
+      svc.from("campanha_leads").select(sel).eq("lead_id", conv.lead_id).in("conversa_id", convIds)
+        .order("updated_at", { ascending: false }).order("id").limit(1).maybeSingle(),
+      svc.from("campanha_leads").select(sel).eq("lead_id", conv.lead_id)
         .order("updated_at", { ascending: false }).order("id").limit(1).maybeSingle(),
     ]);
     if (lead) contato = { nome: nomeProprio(lead.nome), especialidade: lead.especialidade, cidade: lead.cidade, uf: lead.uf };
     // deno-lint-ignore no-explicit-any
-    const camp = (cl as any)?.campanhas;
+    const cl = (daConversa || recente) as any;
+    const camp = cl?.campanhas;
     if (camp?.nome) {
       const b = briefingPublico((camp.briefing_ia || {}) as Record<string, unknown>);
-      campanha = { nome: camp.nome, oportunidade: oportunidadeDoBriefing(b), regras: regrasDaCampanha(b, String(b.handoff_nome || "a equipe")) };
+      const handoffNome = String(b.handoff_nome || "").replace(/\[A_CONFIGURAR\]/g, "").trim() || null;
+      let regras = regrasDaCampanha(b, handoffNome || "a equipe");
+      // Regra do Maikon (01/12) também por nome/cidade, para campanha antiga sem a instrução gravada.
+      if (REGIAO_SEM_VALOR.test(`${camp.nome} ${b.cidade || ""}`) && !/vídeo chamada/i.test(regras)) {
+        regras += "\n<regras_da_campanha>Sobreaviso desta região: não passe valor nem lista de detalhes por mensagem; convide para vídeo chamada com o Vinícius.</regras_da_campanha>";
+      }
+      campanha = { nome: camp.nome, oportunidade: oportunidadeDoBriefing(b), regras, handoff: handoffNome };
+      const etapa: Record<string, string> = {
+        frio: "ainda não respondeu", contatado: "recebeu a 1ª mensagem", em_conversa: "em conversa", aquecido: "aquecido",
+        quente: "lead quente (interessado)", convertido: "convertido (foi para contratos)", descartado: "descartado nesta campanha",
+        sem_resposta: "não respondeu", sem_whatsapp: "sem WhatsApp",
+      };
+      situacao.push(`Etapa na campanha "${camp.nome}": ${etapa[cl.status] || cl.status}${camp.status !== "ativa" ? ` (campanha ${camp.status})` : ""}.`);
+      if (cl.assumido_por) {
+        const { data: dono } = await svc.from("profiles").select("nome_completo").eq("id", cl.assumido_por).maybeSingle();
+        situacao.push(`Quem assumiu este médico na equipe: ${primeiroNome(dono?.nome_completo) || "alguém da equipe"}.`);
+      } else if (cl.humano_assumiu) situacao.push("Alguém da equipe já assumiu a conversa (a IA da campanha parou).");
     }
   }
+  // Corpo clínico (lead convertido ou com ficha) e última fala da GSS por outro número, pelas mesmas tabelas do Painel.
+  const { data: contatoTel } = await svc.from("sigzap_conversations").select("contact:sigzap_contacts(contact_phone, contact_jid)").eq("id", conversaId).maybeSingle();
+  // deno-lint-ignore no-explicit-any
+  const ct = (contatoTel as any)?.contact;
+  const { data: chave } = await svc.rpc("fone_chave", { p: ct?.contact_phone || String(ct?.contact_jid || "").split("@")[0] || "" }).then((r: Svc) => r, () => ({ data: null }));
+  if (chave) {
+    const [{ data: cc }, { data: outro }] = await Promise.all([
+      svc.from("fone_corpo_clinico").select("fone").eq("fone", chave).limit(1).maybeSingle(),
+      svc.from("contato_ultima_nossa").select("numero_nome, ultima_em").eq("fone", chave).maybeSingle(),
+    ]);
+    if (cc) situacao.push("Este médico JÁ ESTÁ no corpo clínico da GSS (trabalha ou tem ficha conosco). Não ofereça a vaga como se fosse a primeira vez.");
+    if (outro?.numero_nome && varios) situacao.push(`A última mensagem da GSS a ele saiu pelo número ${outro.numero_nome}.`);
+  }
+  const { data: extraCfg } = await svc.from("supabase_config").select("valor").eq("chave", "sugestao_playbook_extra").maybeSingle();
   // deno-lint-ignore no-explicit-any
   const nomeContato = (conv as any).contact?.contact_name as string | null;
   if (!contato && nomeContato) contato = { nome: nomeContato, especialidade: null, cidade: null, uf: null };
   // remetente: quem pediu; no automático, o dono do número (quem vai responder por ele)
   const { data: dono } = automatico ? await svc.from("whatsapp_chakra_connections").select("responsavel_id").eq("phone_e164", inst.phone_number).limit(1).maybeSingle() : { data: null };
   const { data: perfil } = await svc.from("profiles").select("nome_completo").eq("id", userId ?? dono?.responsavel_id ?? "00000000-0000-0000-0000-000000000000").maybeSingle();
-  const ctx: Contexto = { uso, remetente: primeiroNome(perfil?.nome_completo), contato, campanha };
+  const ctx: Contexto = { uso, remetente: primeiroNome(perfil?.nome_completo), contato, campanha, situacao, extra: extraCfg?.valor || null };
+  const espera = automatico ? ESPERA_CLAUDE_AUTO_MS : ESPERA_CLAUDE_MS;
   const conversa = transcricao(msgs);
 
   try {
     if (aberta) {
       const p = promptTexto(ctx, conversa);
-      const g = await gerar(svc, p.sistema, p.pedido, false);
-      const texto = limparSugestao(g.texto);
-      if (!texto) throw new Error("resposta vazia");
+      const g = await gerar(svc, p.sistema, p.pedido, true, espera);
+      const e = lerSugestao(g.texto);
+      if (!e.texto && e.proximo_passo !== "nao_responder") throw new Error("resposta vazia");
+      // "nao_responder" também vira linha (texto vazio): o Painel mostra o entendimento e a rotina não pede de novo.
       const { data: s } = await svc.from("conversa_sugestoes")
-        .insert({ conversation_id: conversaId, user_id: userId, tipo: "texto", texto_sugerido: texto, modelo_ia: g.modelo, motor: g.motor, automatica: automatico })
+        .insert({
+          conversation_id: conversaId, user_id: userId, tipo: "texto", texto_sugerido: e.texto, modelo_ia: g.modelo, motor: g.motor,
+          automatica: automatico, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
+        })
         .select("id").single();
-      return json({ texto, motor: g.motor, sugestao_id: s?.id ?? null });
+      return json({ texto: e.texto, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
     }
 
     // Janela fechada: a Meta só aceita modelo aprovado. Mesma lista que a tela mostra (RPC conversa_modelos), chamada
@@ -234,16 +294,22 @@ Deno.serve(async (req) => {
     if (automatico && !retomada) return json({ fora_janela: true, pulado: true });
     if (retomada) {
       const p = promptRetomada(ctx, conversa, retomada);
-      const g = await gerar(svc, p.sistema, p.pedido, false);
-      const texto = textoParaVariavel(limparSugestao(g.texto));
+      const g = await gerar(svc, p.sistema, p.pedido, true, espera);
+      const e = lerSugestao(g.texto);
+      const texto = textoParaVariavel(e.texto);
       if (texto) {
         const valores = { "1": ctx.contato?.nome?.split(" ")[0] || "", "2": texto };
         const corpo = retomada.body.replace(/\{\{(\d+)\}\}/g, (_x, n) => (valores as Record<string, string>)[n] ?? "");
         const { data: s } = await svc.from("conversa_sugestoes")
-          .insert({ conversation_id: conversaId, user_id: userId, tipo: "modelo", texto_sugerido: corpo, template_id: retomada.template_id, modelo_ia: g.modelo, motor: g.motor, automatica: automatico })
+          .insert({
+            conversation_id: conversaId, user_id: userId, tipo: "modelo", texto_sugerido: corpo, template_id: retomada.template_id, modelo_ia: g.modelo,
+            motor: g.motor, automatica: automatico, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
+          })
           .select("id").single();
         return json({
           fora_janela: true,
+          entendimento: e.entendimento,
+          proximo_passo: e.proximo_passo,
           motor: g.motor,
           modelo_sugerido: { template_id: retomada.template_id, friendly_name: retomada.friendly_name, motivo: "Resposta da IA dentro do modelo de retomada.", valores },
           sugestao_id: s?.id ?? null,

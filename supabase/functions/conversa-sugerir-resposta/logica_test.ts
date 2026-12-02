@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  escolhaDoModelo, janelaAberta, lerUsosLiberados, limparSugestao, modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel,
+  escolhaDoModelo, janelaAberta, lerSugestao, lerUsosLiberados, limparSugestao, modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel,
   transcricao, usoDoNumero,
 } from "./logica.ts";
 
@@ -113,7 +113,7 @@ Deno.test("oportunidade: valor só quando a campanha libera a IA a informar", ()
   assertStringIncludes(oportunidadeDoBriefing({ ...base, ia_informa_valor: true }).join("\n"), "R$ 1500 a R$ 1800 por plantão");
   const sem = oportunidadeDoBriefing(base).join("\n");
   assertEquals(sem.includes("1500"), false);
-  assertStringIncludes(sem, "vai confirmar");
+  assertStringIncludes(sem, "Valor: não liberado para mensagem");
   assertEquals(oportunidadeDoBriefing(null), []);
 });
 
@@ -136,4 +136,27 @@ Deno.test("retomada: acha o modelo gss_retomada_* com {{2}} e deixa o texto numa
   const longo = textoParaVariavel("Frase um bem comprida. ".repeat(60), 300);
   assert(longo.length <= 300 && longo.endsWith("."));
   assertStringIncludes(promptRetomada({ uso: "prospeccao", remetente: null, contato: null, campanha: null }, "x", ms[1]).pedido, "não cumprimente");
+});
+
+Deno.test("sugestão com entendimento: lê o JSON, valida intenção e passo; nao_responder zera o texto", () => {
+  const e = lerSugestao('```json\n{"entendimento":"Recusou com educação.","intencao":"recusou","proximo_passo":"encerrar_com_agradecimento","texto":"Compreendo, Dr. Agradeço sua atenção!"}\n```');
+  assertEquals(e.intencao, "recusou");
+  assertEquals(e.proximo_passo, "encerrar_com_agradecimento");
+  assertEquals(e.texto, "Compreendo, Dr. Agradeço sua atenção!");
+  const n = lerSugestao('{"entendimento":"Resposta automática do consultório.","intencao":"resposta_automatica","proximo_passo":"nao_responder","texto":"Olá"}');
+  assertEquals(n.texto, "");
+  assertEquals(lerSugestao('{"entendimento":"x","intencao":"inventada","proximo_passo":"responder","texto":"Oi"}').intencao, null);
+  // motor que devolve só o texto: vale como mensagem
+  assertEquals(lerSugestao("Bom dia, Dr. Posso te ligar?").texto, "Bom dia, Dr. Posso te ligar?");
+});
+
+Deno.test("prompt leva o jeito do time, a situação no Sigma e quem falou em cada número", () => {
+  const p = promptTexto({
+    uso: "prospeccao", remetente: null, contato: null, situacao: ["Este médico JÁ ESTÁ no corpo clínico da GSS."],
+    campanha: { nome: "GO - Braço do Norte", oportunidade: [], regras: "", handoff: "Vinícius" },
+  }, transcricao([{ from_me: false, message_text: "qual o valor?", message_type: "text", media_caption: null, sent_at: "2026-12-01T12:00:00Z", quem: "Médico, pelo número Zenvia" }]));
+  assertStringIncludes(p.sistema, "São Miguel do Oeste e Braço do Norte");
+  assertStringIncludes(p.pedido, "<situacao>");
+  assertStringIncludes(p.pedido, "<handoff>Vinícius</handoff>");
+  assertStringIncludes(p.pedido, "Médico, pelo número Zenvia: qual o valor?");
 });

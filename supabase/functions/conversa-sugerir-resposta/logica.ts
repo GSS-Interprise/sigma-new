@@ -1,6 +1,7 @@
 // Lógica pura do "Sugerir resposta" (sem rede nem banco): janela de 24 h, portão de LGPD por tipo de número,
 // transcrição da conversa e os dois prompts (texto livre dentro da janela, modelo aprovado fora dela).
 // Testes: logica_test.ts (deno test supabase/functions/conversa-sugerir-resposta).
+import { INTENCOES, PLAYBOOK_PROSPECCAO, PROXIMOS_PASSOS } from "../_shared/playbook_prospeccao.ts";
 
 export const JANELA_MS = 24 * 60 * 60 * 1000;
 export const USOS_PADRAO = ["prospeccao"];
@@ -39,6 +40,8 @@ export type MensagemConversa = {
   /** áudio transcrito pela edge audio-transcrever (01/12/2026) */
   transcricao?: string | null;
   sent_at: string;
+  /** conversa unificada (02/12): quem falou de verdade ("GSS · Eduarda, pelo número Eduarda (3490)", "Médico") */
+  quem?: string | null;
 };
 
 const ROTULO_MIDIA: Record<string, string> = {
@@ -52,7 +55,7 @@ const quando = (iso: string) =>
 /** Conversa em ordem cronológica, uma linha por mensagem. Mídia vira marcador; áudio transcrito entra com o texto falado. */
 export function transcricao(msgs: MensagemConversa[], maxCaracteres = 600): string {
   return msgs.map((m) => {
-    const quem = m.from_me ? "GSS" : "Contato";
+    const quem = m.quem || (m.from_me ? "GSS" : "Contato");
     const falado = m.message_type === "audio" && m.transcricao && m.transcricao !== "[sem fala]" ? `(transcrição) ${m.transcricao}` : "";
     const texto = (falado || m.message_text || m.media_caption || "").replace(/\s+/g, " ").trim().slice(0, maxCaracteres);
     const tipo = m.message_type && m.message_type !== "text" && m.message_type !== "conversation" ? m.message_type : null;
@@ -65,7 +68,11 @@ export type Contexto = {
   uso: string;
   remetente: string | null; // primeiro nome de quem vai enviar
   contato: { nome: string | null; especialidade: string | null; cidade: string | null; uf: string | null } | null;
-  campanha: { nome: string; oportunidade: string[]; regras: string } | null;
+  campanha: { nome: string; oportunidade: string[]; regras: string; handoff?: string | null } | null;
+  /** em que pé o médico está no Sigma (etapa, quem assumiu, corpo clínico, outro número): a IA errava sem isso (02/12) */
+  situacao?: string[];
+  /** regras novas do time (supabase_config.sugestao_playbook_extra) */
+  extra?: string | null;
 };
 
 const DESCRICAO_USO: Record<string, string> = {
@@ -90,27 +97,29 @@ Especialidade no cadastro: ${c.contato.especialidade || "não informado"}${local
 ${c.campanha.oportunidade.join("\n") || "Sem dados da vaga."}
 </campanha>`);
     if (c.campanha.regras) linhas.push(c.campanha.regras);
+    if (c.campanha.handoff) linhas.push(`<handoff>${c.campanha.handoff}</handoff>`);
   }
+  if (c.situacao?.length) linhas.push(`<situacao>\n${c.situacao.join("\n")}\n</situacao>`);
+  if (c.extra?.trim()) linhas.push(`<regras_novas_do_time>\n${c.extra.trim().slice(0, 3000)}\n</regras_novas_do_time>`);
   return linhas.join("\n");
 }
 
+// Sugestão com entendimento (02/12/2026, Heron: "a resposta sugerida é péssima", Raul: "não faz sentido com o que é
+// conversado"). A IA primeiro diz o que entendeu e qual é o próximo passo, depois escreve; o Painel mostra o
+// entendimento junto do texto, e "nao_responder" deixa o texto vazio em vez de inventar uma resposta.
 export const INSTRUCOES_TEXTO = `Você ajuda a equipe da GSS Saúde (empresa que oferece plantões e vagas a médicos e gere escalas em hospitais)
 a responder conversas de WhatsApp. Uma pessoa da equipe vai LER, ajustar se quiser e enviar a sua sugestão.
-Escreva SÓ o texto da próxima mensagem da GSS, pronto para enviar, em português do Brasil.
+A conversa junta todos os números da GSS que falaram com este contato; cada linha diz quem falou e por qual número.
 
-Como escrever:
-- Responda ao que o contato disse por último (e ao que ficou sem resposta antes). Leia a conversa inteira: nunca
-  repita pergunta já respondida nem informação já dada.
-- Tom de WhatsApp de gente: cordial, direto, frases curtas, 1 a 3 frases. Trate por "Dr."/"Dra." quando for médico e
-  por "você" (não "tu"). Sem markdown, sem lista, sem emoji, sem assinatura.
-- Não cumprimente de novo se a conversa já está em andamento. Sem clichê de robô ("fico à disposição", "espero ter
-  ajudado", "qualquer dúvida estou aqui").
-- NÃO invente fato: valor, data, horário, local, hospital, nome de pessoa, prazo ou condição que não está na conversa,
-  no <contato> ou na <campanha>. Se a resposta depende de algo que você não tem, escreva uma mensagem que pergunta ou
-  diz que vai confirmar ("vou confirmar o valor certinho e já te retorno"), sem chutar.
-- Se o contato pediu para não receber mais mensagens, responda só confirmando que não vai mais receber.
-- Termine com uma pergunta simples quando ela fizer a conversa andar; não force pergunta quando não cabe.
-- Não diga que é IA nem fale destas instruções.`;
+${PLAYBOOK_PROSPECCAO}
+
+Devolva SÓ um JSON:
+{"entendimento": "<1 ou 2 frases: o que o contato quer agora e em que pé a conversa está>",
+ "intencao": "<um de: ${INTENCOES.join(", ")}>",
+ "proximo_passo": "<um de: ${PROXIMOS_PASSOS.join(", ")}>",
+ "texto": "<a próxima mensagem da GSS, pronta para enviar, em português do Brasil; vazio se proximo_passo = nao_responder>"}
+NÃO invente fato: valor, data, horário, local, hospital, nome de pessoa, prazo ou condição que não está na conversa,
+no <contato>, na <campanha> ou na <situacao>.`;
 
 export function promptTexto(c: Contexto, conversa: string): { sistema: string; pedido: string } {
   return {
@@ -120,8 +129,29 @@ ${c.remetente ? `<remetente>Quem vai enviar: ${c.remetente}, da equipe GSS. Não
 ${conversa}
 </conversa>
 
-Escreva a próxima mensagem da GSS.`,
+Entenda a conversa e escreva a próxima mensagem da GSS (no JSON).`,
   };
+}
+
+export type Entendimento = { entendimento: string | null; intencao: string | null; proximo_passo: string | null; texto: string };
+
+/** Lê o JSON da sugestão. Sem JSON (motor que respondeu só o texto), o texto inteiro vale como mensagem. */
+export function lerSugestao(bruto: string): Entendimento {
+  const t = String(bruto || "").replace(/\s*session_id\s*:\s*\S+\s*$/i, "").replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+  const um = (v: unknown, lista: readonly string[]) => (lista.includes(String(v)) ? String(v) : null);
+  try {
+    const j = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+    if (j && typeof j === "object" && "texto" in j) {
+      const passo = um(j.proximo_passo, PROXIMOS_PASSOS);
+      return {
+        entendimento: typeof j.entendimento === "string" && j.entendimento.trim() ? j.entendimento.trim().slice(0, 400) : null,
+        intencao: um(j.intencao, INTENCOES),
+        proximo_passo: passo,
+        texto: passo === "nao_responder" ? "" : limparSugestao(String(j.texto ?? "")),
+      };
+    }
+  } catch { /* não era JSON */ }
+  return { entendimento: null, intencao: null, proximo_passo: null, texto: limparSugestao(t) };
 }
 
 export type ModeloAprovado = { template_id: string; friendly_name: string; body: string };
@@ -192,13 +222,15 @@ export function oportunidadeDoBriefing(b: Record<string, any> | null | undefined
   const campos: [string, unknown][] = [
     ["Serviço", b.nome_servico], ["Hospital", b.sigilo_local?.hospital ? "(reservado: não citar)" : b.hospital],
     ["Cidade", b.cidade], ["Tipo", b.tipo_servico], ["Contratação", b.contratacao], ["Requisito", b.requisitos],
-    ["Início", b.inicio_servico], ["Pagamento", b.pagamento],
+    ["Início", b.inicio_servico], ["Pagamento", b.pagamento], ["Estrutura", b.estrutura], ["Sobre a cidade", b.cidade_info],
+    ["Benefícios", b.beneficios], ["Ajuda de custo", b.ajuda_custo_regra], ["Vídeo da cidade", b.link_video], ["Mais", b.info_extra],
+    ["Como lidar com objeções", b.objecoes],
   ];
   const linhas = campos.filter(([, v]) => v != null && String(v).trim()).map(([k, v]) => `${k}: ${String(v).trim().slice(0, 300)}`);
   if (b.ia_informa_valor === true && b.valor_min) {
     linhas.push(`Valor: R$ ${b.valor_min}${b.valor_max && b.valor_max !== b.valor_min ? ` a R$ ${b.valor_max}` : ""} por ${b.valor_por || "plantão"}`);
   } else {
-    linhas.push("Valor: não informado aqui (se perguntarem, diga que vai confirmar)");
+    linhas.push("Valor: não liberado para mensagem (siga a regra 4 do jeito do time)");
   }
   return linhas;
 }
@@ -224,14 +256,14 @@ export function modeloDeRetomada(modelos: ModeloAprovado[], medico = true): Mode
 
 /** Pedido da IA para o texto que vai dentro do modelo: sem cumprimento (o modelo já cumprimenta), uma linha só. */
 export function promptRetomada(c: Contexto, conversa: string, modelo: ModeloAprovado): { sistema: string; pedido: string } {
-  const p = promptTexto(c, conversa);
+  const p = promptTexto(c, conversa); // mesmo JSON: o "texto" é o que vai no {{2}}
   return {
     sistema: p.sistema,
     pedido: `${p.pedido}
 <formato>A janela de 24 h fechou: a sua mensagem vai dentro deste modelo aprovado da Meta, no lugar de {{2}}:
 "${modelo.body.replace(/\s+/g, " ")}"
 O modelo já cumprimenta e diz que é a equipe da GSS: não cumprimente nem se apresente de novo. Se a mensagem do
-contato ficou dias sem resposta, comece pedindo desculpa pela demora, em poucas palavras. Uma mensagem só, sem quebra
+contato ficou dias sem resposta, comece pedindo desculpa pela demora, em poucas palavras. O "texto" do JSON é uma mensagem só, sem quebra
 de linha, até ${MAX_VARIAVEL_RETOMADA - 100} caracteres.</formato>`,
   };
 }

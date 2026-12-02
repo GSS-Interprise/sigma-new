@@ -5,7 +5,9 @@
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 
-const POR_RODADA = 4; // cada uma leva até ~25 s (o Claude espera 25 s antes do Gemini)
+// 02/12: a sugestão passou para o Sonnet (uns 15-30 s cada, até 70 s de espera antes do Gemini). As 3 vão juntas para a
+// fila; o worker da VPS atende uma por vez, então a rodada fica abaixo do limite de tempo da edge.
+const POR_RODADA = 3;
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {
@@ -19,17 +21,22 @@ Deno.serve(async (req) => {
     if (error) return json({ ok: false, error: "só a rotina chama esta função" }, 401);
   }
   const body = await req.json().catch(() => ({}));
-  const { data: cand, error } = await svc.rpc("conversas_sugestao_candidatas", { p_limite: POR_RODADA });
+  // { conversas: [ids] } refaz a sugestão de conversas escolhidas (teste da IA, ou refazer depois de mudar o jeito do time).
+  const escolhidas = Array.isArray(body.conversas) ? body.conversas.map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, POR_RODADA) : null;
+  const { data: cand, error } = escolhidas?.length
+    ? { data: escolhidas.map((id: string) => ({ conversation_id: id })), error: null }
+    : await svc.rpc("conversas_sugestao_candidatas", { p_limite: POR_RODADA });
   if (error) return json({ ok: false, error: error.message }, 500);
   if (body.dry_run) return json({ ok: true, dry_run: true, candidatas: cand });
-  const feitas: any[] = [];
-  for (const c of (cand ?? []) as any[]) {
+  const feitas = await Promise.all(((cand ?? []) as any[]).map(async (c) => {
     const r = await fetch(`${url}/functions/v1/conversa-sugerir-resposta`, {
       method: "POST", headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
       body: JSON.stringify({ conversation_id: c.conversation_id, automatico: true }),
     }).then((x) => x.json()).catch((e) => ({ error: String(e) }));
-    feitas.push({ conversa: c.conversation_id, motor: r.motor ?? null, ok: !!r.texto, erro: r.error ?? (r.pulado ? "janela fechada" : null) });
-  }
+    // "nao_responder" também conta como feita: a IA entendeu que não há o que responder
+    return { conversa: c.conversation_id, motor: r.motor ?? null, passo: r.proximo_passo ?? null, ...(escolhidas ? { entendimento: r.entendimento ?? null, texto: r.texto ?? r.modelo_sugerido?.valores?.["2"] ?? null } : {}), ok: !!(r.texto || r.proximo_passo), erro: r.error ?? (r.pulado ? "janela fechada" : null) };
+  }));
+  if (escolhidas) return json({ ok: true, feitas });
   // Modo rascunho da IA da campanha: o que ninguém aprovou dentro da espera da campanha sai como está, pela IA.
   const { data: vencidos } = await svc.rpc("campanha_rascunhos_vencidos", { p_limite: 10 });
   const rascunhos: any[] = [];
