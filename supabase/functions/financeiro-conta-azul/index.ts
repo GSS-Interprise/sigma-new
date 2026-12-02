@@ -299,24 +299,28 @@ async function garantirFornecedor(svc: Svc, pagamentoId: string, criar: boolean,
 
 /**
  * Lançamento feito SEM NF (Mavi, 26/10) e a nota chegou: troca a descrição da parcela no Conta Azul para o
- * número da nota. O valor NÃO é alterado aqui: o rateio da categoria fica no lançamento e a API só mexe na
- * parcela. Só roda com a escrita ligada e só em parcela que ainda diz "SEM NF" (idempotente).
+ * número da nota e põe o link da nota na observação da parcela (campo "nota"). Só roda com a escrita ligada e
+ * só em parcela que ainda diz "SEM NF" (idempotente).
  *
  * Tirar o "SEM NF" é o que libera a Thais para pagar. Por isso só troca com a nota conferida (ou aceita por
- * alguém) e com o líquido igual ao valor lançado; senão mantém o "SEM NF" e registra o motivo (13/11: nota
- * da prefeitura sem o campo de líquido liberou o pagamento pelo bruto, ~R$ 800 a mais). Chamado de novo
- * quando alguém aceita a nota.
+ * alguém) e com o líquido lido; senão mantém o "SEM NF", põe o link e registra o motivo (13/11: nota da
+ * prefeitura sem o campo de líquido liberou o pagamento pelo bruto, ~R$ 800 a mais). Chamado de novo quando
+ * alguém aceita a nota.
+ *
+ * Valor diferente (o SEM NF entra pelo bruto do fechamento): segue SEM NF com o link da nota e o valor certo escrito
+ * na observação, para quem ajustar à mão. A API do Conta Azul responde 200 ao PATCH de valor na parcela, mas não
+ * muda o valor (testado em 02/12 no Fábio de Forquilhinha), então o Sigma não consegue corrigir sozinho.
  */
 async function atualizarLancamentoSemNf(svc: Svc, pagamentoId: string) {
   const { data: p } = await svc.from("financeiro_pagamentos")
-    .select("id, mes_referencia, nf_status, nf_numero, nf_valor_liquido, nf_conferencia_status, ca_parcela_id, ca_valor, nf_conferencia")
+    .select("id, mes_referencia, nf_status, nf_numero, nf_valor_liquido, nf_conferencia_status, ca_parcela_id, ca_valor, nf_conferencia, nf_link_token")
     .eq("id", pagamentoId).maybeSingle();
   if (!p?.ca_parcela_id || !["recebida", "conferida"].includes(p.nf_status)) return null;
   const liq = p.nf_valor_liquido != null ? Number(p.nf_valor_liquido) : null;
-  const bloqueio = bloqueioLancamentoSemNf({
-    conferencia: p.nf_conferencia_status ?? null, liquido: liq, valorLancado: p.ca_valor != null ? Number(p.ca_valor) : null,
-  });
+  const lancado = p.ca_valor != null ? Number(p.ca_valor) : null;
+  const bloqueio = bloqueioLancamentoSemNf({ conferencia: p.nf_conferencia_status ?? null, liquido: liq, valorLancado: lancado });
   const descricao = `REF. ${MESES[(p.mes_referencia ?? 1) - 1]} - NF ${String(p.nf_numero || "S/N").trim()}`;
+  const linkNf = p.nf_link_token ? `${LINK_NF}?t=${p.nf_link_token}` : null;
   const gravar = async (item: { chave: string; ok: boolean | null; rotulo: string; detalhe: string }, erro: string | null) => {
     const conf = p.nf_conferencia ?? {};
     conf.itens = [...(conf.itens ?? []).filter((i: ItemConferencia) => i?.chave !== "conta_azul"), item];
@@ -326,23 +330,40 @@ async function atualizarLancamentoSemNf(svc: Svc, pagamentoId: string) {
 
   const { data: cfgEscrita } = await svc.from("config_lista_items").select("valor").eq("campo_nome", "financeiro_contaazul_escrita").maybeSingle();
   if (String(cfgEscrita?.valor || "").trim() !== "1") return null;
-  const parcela = await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`);
-  if (!/SEM NF/i.test(String(parcela?.descricao || ""))) {
-    // alguém tirou o "SEM NF" à mão no Conta Azul depois do aviso: a decisão foi de quem trocou, só registra
-    const anterior = (p.nf_conferencia?.itens ?? []).find((i: ItemConferencia) => i?.chave === "conta_azul");
-    if (anterior?.ok !== false) return null;
-    return await gravar({ chave: "conta_azul", ok: null, rotulo: "Lançamento no Conta Azul",
-      detalhe: `A descrição no Conta Azul já não diz SEM NF. Lançado por ${brl(Number(p.ca_valor))}: confira se é o líquido da nota.` }, null);
-  }
-  if (bloqueio) {
-    const detalhe = `Lançado SEM NF por ${brl(Number(p.ca_valor))}. Segue SEM NF (não será pago) porque ${bloqueio.motivo}. ` +
-      (bloqueio.codigo === "valor_diferente"
-        ? `Ajuste no Conta Azul o valor para ${brl(liq)} e a descrição para "${descricao}".`
-        : "Aceite informando o líquido: se for igual ao lançado, o Sigma libera sozinho.");
+  // Erro do Conta Azul fica registrado no pagamento: em 30/11 a troca do Fábio falhou calada (o chamador só
+  // fazia console.error) e ninguém soube. Chamar de novo (nova conferência ou aceite) tenta outra vez.
+  try {
+    const parcela = await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`);
+    const nota = [String(parcela?.nota || "").trim(), linkNf && !String(parcela?.nota || "").includes(linkNf) ? `Nota fiscal: ${linkNf}` : ""]
+      .filter(Boolean).join("\n") || null;
+    if (!/SEM NF/i.test(String(parcela?.descricao || ""))) {
+      // alguém tirou o "SEM NF" à mão no Conta Azul depois do aviso: a decisão foi de quem trocou, só registra
+      const anterior = (p.nf_conferencia?.itens ?? []).find((i: ItemConferencia) => i?.chave === "conta_azul");
+      if (anterior?.ok !== false) return null;
+      return await gravar({ chave: "conta_azul", ok: null, rotulo: "Lançamento no Conta Azul",
+        detalhe: `A descrição no Conta Azul já não diz SEM NF. Lançado por ${brl(Number(p.ca_valor))}: confira se é o líquido da nota.` }, null);
+    }
+    if (bloqueio) {
+      // segue SEM NF, mas a nota já fica à mão de quem abrir o lançamento
+      const ajuste = bloqueio.codigo === "valor_diferente" ? `Ajustar o valor para ${brl(liq)} (líquido da nota) e a descrição para "${descricao}".` : "";
+      const notaComAjuste = [nota, ajuste && !String(nota || "").includes(ajuste) ? ajuste : ""].filter(Boolean).join("\n") || null;
+      if (notaComAjuste !== (parcela?.nota ?? null)) {
+        await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH", body: JSON.stringify({ versao: parcela.versao, nota: notaComAjuste }) });
+      }
+      const detalhe = `Lançado SEM NF por ${brl(lancado)}. Segue SEM NF (não será pago) porque ${bloqueio.motivo}. ` +
+        (bloqueio.codigo === "valor_diferente"
+          ? `Ajuste no Conta Azul o valor para ${brl(liq)} e a descrição para "${descricao}" (o link da nota já está na observação).`
+          : "Aceite informando o líquido: se for igual ao lançado, o Sigma libera sozinho.");
+      return await gravar({ chave: "conta_azul", ok: false, rotulo: "Lançamento no Conta Azul", detalhe }, detalhe.slice(0, 300));
+    }
+    await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH", body: JSON.stringify({ versao: parcela.versao, descricao, nota }) });
+    return await gravar({ chave: "conta_azul", ok: true, rotulo: "Lançamento no Conta Azul",
+      detalhe: `Descrição atualizada de SEM NF para "${descricao}"${linkNf ? ", com o link da nota na observação" : ""}.` }, null);
+  } catch (e) {
+    const msg = String((e as Error)?.message || e).slice(0, 200);
+    const detalhe = `Não consegui atualizar o lançamento SEM NF no Conta Azul (${msg}). Tenta de novo ao conferir ou aceitar a nota.`;
     return await gravar({ chave: "conta_azul", ok: false, rotulo: "Lançamento no Conta Azul", detalhe }, detalhe.slice(0, 300));
   }
-  await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH", body: JSON.stringify({ versao: parcela.versao, descricao }) });
-  return await gravar({ chave: "conta_azul", ok: true, rotulo: "Lançamento no Conta Azul", detalhe: `Descrição atualizada de SEM NF para "${descricao}".` }, null);
 }
 
 /** Guarda pessoas do Conta Azul na cópia local, no mesmo formato da sincronização (contaazul-oauth). */

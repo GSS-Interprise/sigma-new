@@ -115,6 +115,10 @@ export function statusDosItens(itens: ItemConferencia[]): StatusConferencia {
  * Antes a descrição trocava assim que a nota chegava, mesmo sem o líquido lido, e a parcela era paga
  * pelo valor do fechamento (o bruto). Só libera com a nota conferida (ou aceita por alguém) e com o
  * líquido igual ao valor lançado. Devolve o motivo do bloqueio, ou null quando pode liberar.
+ *
+ * Líquido diferente do lançado continua bloqueado (02/12): a API do Conta Azul responde 200 ao PATCH de
+ * valor_composicao (e de "valor") na parcela, mas não muda o valor; trocar só a descrição liberaria o
+ * pagamento pelo bruto. O valor é corrigido à mão no Conta Azul.
  */
 export type BloqueioSemNf = { codigo: "conferencia" | "sem_liquido" | "valor_diferente"; motivo: string };
 export function bloqueioLancamentoSemNf(p: { conferencia: string | null; liquido: number | null; valorLancado: number | null }): BloqueioSemNf | null {
