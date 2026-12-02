@@ -137,6 +137,12 @@ class TestSincronizar(unittest.TestCase):
             r = d.sincronizar({"inicio": "2026-11-01", "dias": 500}, self.enviar)
         self.assertEqual(r["fim"], "2027-01-01")
 
+    def test_padrao_vai_ate_o_fim_do_mes(self):
+        # Sem "dias", a janela fecha no último dia do mês de inicio+37: o mês seguinte entra inteiro (Ramone, 02/12/2026).
+        with mock.patch.object(d, "DrEscala", FalsoDrEscala):
+            r = d.sincronizar({"inicio": "2026-11-25"}, self.enviar)
+        self.assertEqual(r["fim"], "2027-01-31")
+
     def test_so_alguns_locais(self):
         with mock.patch.object(d, "DrEscala", FalsoDrEscala):
             r = d.sincronizar({"inicio": "2026-11-06", "dias": 10, "local_ids": ["20"]}, self.enviar)

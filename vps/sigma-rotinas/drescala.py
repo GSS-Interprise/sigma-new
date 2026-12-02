@@ -123,6 +123,12 @@ def sincronizar(payload, enviar):
     inicio = date.fromisoformat(payload["inicio"]) if payload.get("inicio") else hoje - timedelta(days=7)
     dias = max(1, min(int(payload.get("dias") or 38), 62))
     fim = inicio + timedelta(days=dias - 1)
+    if not payload.get("dias"):
+        # Padrão vai até o fim do mês de hoje+30: a grade do mês já vem inteira na mesma chamada (custo é por mês, não
+        # por dia), e cortar em hoje+30 escondia o mês seguinte. Em 02/12/2026 janeiro tinha só o dia 01/01 no Sigma e
+        # o agente dos sócios respondeu "nenhum furo em janeiro" (Ramone: "tudo errado").
+        prox = date(fim.year + (fim.month == 12), fim.month % 12 + 1, 1)
+        fim = prox - timedelta(days=1)
     so_locais = {int(x) for x in (payload.get("local_ids") or [])}
 
     t0 = time.time()
