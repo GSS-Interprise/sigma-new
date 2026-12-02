@@ -57,6 +57,27 @@ const fone = (v: string | null | undefined) => {
   const d = String(v || "").replace(/\D/g, "").replace(/^55/, "");
   return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : String(v || "");
 };
+// Modelo de retomada (gss_retomada_*, com {{2}} para o texto livre): o de médico ("Dr(a).") para quem tem cadastro de
+// lead, o geral para os demais. Mesma regra de modeloDeRetomada em conversa-sugerir-resposta/logica.ts.
+const ehRetomada = (m: ModeloConversa) => m.friendly_name.startsWith("gss_retomada_") && m.body.includes("{{2}}");
+function modeloDeRetomadaTela(modelos: ModeloConversa[], medico: boolean): ModeloConversa | null {
+  const validos = modelos.filter(ehRetomada).sort((a, b) => a.friendly_name.localeCompare(b.friendly_name));
+  const deMedico = (m: ModeloConversa) => /dr\(a\)/i.test(m.body);
+  return validos.find((m) => deMedico(m) === medico) ?? validos[0] ?? null;
+}
+// A sugestão guarda o modelo já preenchido (texto que o médico lê); aqui volta para os valores de cada {{n}}.
+function valoresDoCorpo(body: string, corpo: string): Record<string, string> {
+  const nomes: string[] = [];
+  const re = body.replace(/\s+/g, " ").trim().split(/(\{\{\d+\}\})/).map((parte) => {
+    const n = parte.match(/^\{\{(\d+)\}\}$/)?.[1];
+    if (n) { nomes.push(n); return n === "2" ? "(.*)" : "(.*?)"; }
+    return parte.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }).join("");
+  const m = String(corpo || "").replace(/\s+/g, " ").trim().match(new RegExp(`^${re}$`, "s"));
+  return m ? Object.fromEntries(nomes.map((n, i) => [n, m[i + 1]])) : {};
+}
+const primeiroNomeDe = (nome: string) => nome.replace(/^(dr\.?|dra\.?)\s+/i, "").split(/\s+/)[0] || "";
+
 const nomeConversa = (c: ConversaItem) => (c.lead?.nome ? nomeProprio(c.lead.nome) : c.contact?.contact_name || fone(c.contact?.contact_phone));
 // Verde do WhatsApp escurecido: o #25d366 original com texto branco fica em 2:1 de contraste.
 const BADGE = "rounded-full bg-[#008069] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white tabular-nums";
@@ -345,20 +366,30 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const [sugestao, setSugestao] = useState<{ id: string | null; texto: string; rascunhoIa?: boolean; entendimento?: string | null; passo?: string | null } | null>(null);
   const [modeloSugerido, setModeloSugerido] = useState<{ id: string | null; template_id: string; motivo: string | null; valores?: Record<string, string> } | null>(null);
   const [modeloAberto, setModeloAberto] = useState(false);
-  // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
-  useEffect(() => {
-    if (!sugestaoInicial) return;
-    let vivo = true;
-    (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, sent_at, entendimento, proximo_passo")
-      .eq("id", sugestaoInicial).eq("conversation_id", conversa.id).maybeSingle()
-      .then(({ data }: { data: { id: string; texto_sugerido: string; tipo: string; sent_at: string | null; entendimento: string | null; proximo_passo: string | null } | null }) => {
-        if (!vivo || !data || !["texto", "ia_campanha"].includes(data.tipo) || data.sent_at) return;
-        setTexto(data.texto_sugerido);
-        setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha", entendimento: data.entendimento, passo: data.proximo_passo });
-      });
-    return () => { vivo = false; };
-  }, [sugestaoInicial, conversa.id]);
+  // Fora das 24 h com o modelo de retomada aprovado (02/12, Heron: "a mensagem sugerida já aparece ali dentro"): o texto
+  // da IA vai na caixa, igual dentro da janela, e sai no lugar do {{2}} do modelo gss_retomada_*.
+  const [retomada, setRetomada] = useState<{ id: string | null; template_id: string; valores: Record<string, string> } | null>(null);
   const nome = nomeConversa(conversa);
+  // conversas_numeros devolve "Zenvia" como nome do número da Zenvia (20261125235000_zenvia_conversas.sql)
+  const ehZenvia = numero?.display_name === "Zenvia";
+  const entrarRetomada = (modelo: ModeloConversa, id: string | null, valores: Record<string, string>, entendimento?: string | null, passo?: string | null) => {
+    const t = (valores["2"] || "").trim();
+    if (!t) return false;
+    setRetomada({ id, template_id: modelo.template_id, valores: { "1": valores["1"] || primeiroNomeDe(nome), "2": t } });
+    setTexto(t);
+    setSugestao({ id, texto: t, entendimento, passo });
+    return true;
+  };
+  // Vindo do Painel de conversas ("Abrir e enviar", 01/12): a sugestão da IA já entra na caixa, para revisar e mandar.
+  const sugestaoInicialRow = useQuery({
+    queryKey: ["conversa-sugestao-inicial", sugestaoInicial, conversa.id],
+    enabled: !!sugestaoInicial,
+    queryFn: async () => {
+      const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, tipo, template_id, sent_at, entendimento, proximo_passo")
+        .eq("id", sugestaoInicial).eq("conversation_id", conversa.id).maybeSingle();
+      return data as { id: string; texto_sugerido: string; tipo: string; template_id: string | null; sent_at: string | null; entendimento: string | null; proximo_passo: string | null } | null;
+    },
+  });
   const { data: usosLiberados = ["prospeccao"] } = useUsosSugestao();
   // Portão de LGPD (supabase_config.sugestao_resposta_usos): número sem tipo conta como prospecção, igual à edge.
   const sugestaoLiberada = usosLiberados.includes(numero?.uso || "prospeccao");
@@ -370,9 +401,40 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const janelaAberta = (conversa.service_window_expires_at && new Date(conversa.service_window_expires_at).getTime() > Date.now())
     || (!!ultimaDoMedico && Date.now() - new Date(ultimaDoMedico).getTime() < 24 * 3600 * 1000);
   const minha = conversa.assigned_user_id === userId;
-  // conversas_numeros devolve "Zenvia" como nome do número da Zenvia (20261125235000_zenvia_conversas.sql)
-  const ehZenvia = numero?.display_name === "Zenvia";
   const { data: modelos = [] } = useModelosConversa(conversa.id, !janelaAberta && !ehZenvia);
+  const modeloRetomada = useMemo(() => modeloDeRetomadaTela(modelos, !!conversa.lead_id), [modelos, conversa.lead_id]);
+  useEffect(() => {
+    const data = sugestaoInicialRow.data;
+    if (!data || data.sent_at) return;
+    if (["texto", "ia_campanha"].includes(data.tipo) && data.texto_sugerido) {
+      setTexto(data.texto_sugerido);
+      setSugestao({ id: data.id, texto: data.texto_sugerido, rascunhoIa: data.tipo === "ia_campanha", entendimento: data.entendimento, passo: data.proximo_passo });
+      return;
+    }
+    const m = data.tipo === "modelo" ? modelos.find((x) => x.template_id === data.template_id && ehRetomada(x)) : undefined;
+    if (m) entrarRetomada(m, data.id, valoresDoCorpo(m.body, data.texto_sugerido), data.entendimento, data.proximo_passo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sugestaoInicialRow.data, modelos]);
+  // Campanha deste médico (a da conversa; sem ela, a mais recente) para o cabeçalho: de onde veio o contato.
+  const { data: campanhaConversa } = useQuery({
+    queryKey: ["conversa-campanha", conversa.id, conversa.lead_id],
+    enabled: !!conversa.lead_id,
+    staleTime: 300_000,
+    queryFn: async () => {
+      const sel = "conversa_id, campanhas(nome, tipo_envio)";
+      const { data } = await (supabase as any).from("campanha_leads").select(sel).eq("lead_id", conversa.lead_id)
+        .order("updated_at", { ascending: false }).order("id").limit(10);
+      const linhas = (data || []) as { conversa_id: string | null; campanhas: { nome: string; tipo_envio: string | null } | null }[];
+      const c = (linhas.find((l) => l.conversa_id === conversa.id) || linhas[0])?.campanhas;
+      return c ? { nome: c.nome, manual: c.tipo_envio === "manual" } : null;
+    },
+  });
+  // Quem da GSS falou por último com ele: a pessoa (pelo Sigma), o Claude, o celular do número ou a IA/campanha.
+  const ultimaNossa = [...mensagens].reverse().find((m) => m.from_me);
+  const quemFalou = !ultimaNossa ? null
+    : ultimaNossa.sent_by_user_id ? `${ultimaNossa.origem === "claude_mcp" ? "Claude de " : ""}${autores?.get(ultimaNossa.sent_by_user_id)?.split(" ")[0] || "alguém da equipe"}`
+    : ultimaNossa.origem === "celular" ? "celular do número"
+    : campanhaConversa?.manual ? "disparo da campanha" : "IA da campanha";
 
   const ultimoId = mensagens[mensagens.length - 1]?.id;
   // Heron (01/12): "a IA já sugere a resposta, a pessoa só manda enviar". Ao abrir uma conversa em que o médico
@@ -380,8 +442,9 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const autoSugestao = useRef(false);
   const ultimaMsg = mensagens[mensagens.length - 1];
   useEffect(() => {
-    if (autoSugestao.current || sugestaoInicial || msgs.isLoading || !ultimaMsg || ultimaMsg.from_me || ehZenvia || !sugestaoLiberada) return;
-    if (!janelaAberta && modelos.length === 0) return;
+    // Zenvia também (02/12, Heron: "não interessa se é API oficial ou não"): a edge sugere para os dois provedores.
+    if (autoSugestao.current || sugestaoInicial || msgs.isLoading || !ultimaMsg || ultimaMsg.from_me || !sugestaoLiberada) return;
+    if (!janelaAberta && !ehZenvia && modelos.length === 0) return;
     autoSugestao.current = true;
     let vivo = true;
     (async () => {
@@ -401,19 +464,32 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
           return;
         }
       }
-      if (!janelaAberta) {
-        // fora das 24 h a rotina já deixou a leitura da IA: mostra sem pedir de novo (e sem abrir o convite)
-        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, entendimento, proximo_passo")
+      if (!janelaAberta && modeloRetomada) {
+        // fora das 24 h com retomada aprovada: a mensagem pronta da rotina entra na caixa; sem ela, pede uma agora
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, entendimento, proximo_passo")
+          .eq("conversation_id", conversa.id).eq("tipo", "modelo").eq("template_id", modeloRetomada.template_id).is("sent_at", null)
+          .gt("created_at", ultimaMsg.sent_at).order("created_at", { ascending: false }).limit(1).maybeSingle();
+        if (!vivo) return;
+        if (data && entrarRetomada(modeloRetomada, data.id, valoresDoCorpo(modeloRetomada.body, data.texto_sugerido), data.entendimento, data.proximo_passo)) return;
+      } else if (!janelaAberta) {
+        // sem retomada: a rotina já deixou a leitura da IA; mostra sem pedir de novo (e sem abrir o convite).
+        // Na Zenvia a leitura vem com texto: a pessoa copia e manda pela Zenvia.
+        const { data } = await (supabase as any).from("conversa_sugestoes").select("id, texto_sugerido, entendimento, proximo_passo")
           .eq("conversation_id", conversa.id).eq("tipo", "texto").not("proximo_passo", "is", null)
           .gt("created_at", ultimaMsg.sent_at).order("created_at", { ascending: false }).limit(1).maybeSingle();
         if (!vivo) return;
-        if (data) { setSugestao({ id: data.id, texto: "", entendimento: data.entendimento, passo: data.proximo_passo }); return; }
+        if (data && (!ehZenvia || data.texto_sugerido)) {
+          const t = ehZenvia ? data.texto_sugerido : "";
+          setTexto(t);
+          setSugestao({ id: data.id, texto: t, entendimento: data.entendimento, passo: data.proximo_passo });
+          return;
+        }
       }
       if (vivo) sugerir.mutate();
     })();
     return () => { vivo = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversa.id, ultimaMsg?.id, msgs.isLoading, janelaAberta, modelos.length, sugestaoLiberada, ehZenvia]);
+  }, [conversa.id, ultimaMsg?.id, msgs.isLoading, janelaAberta, modelos.length, modeloRetomada?.template_id, sugestaoLiberada, ehZenvia]);
   useEffect(() => {
     fimRef.current?.scrollIntoView({ block: "end" });
   }, [ultimoId]);
@@ -451,9 +527,16 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     },
     onSuccess: (r) => {
       if (r.fora_janela) {
+        // Zenvia fora das 24 h: o texto vem para copiar e mandar pela Zenvia (os modelos de lá não estão no Sigma)
+        if (r.zenvia && r.texto) { setTexto(r.texto); setSugestao({ id: r.sugestao_id, texto: r.texto, entendimento: r.entendimento, passo: r.proximo_passo }); return; }
         // o médico respondeu e o modelo de retomada ainda não foi aprovado: a IA só diz o que entendeu (não repete o convite)
         if (r.so_entendimento) { setSugestao({ id: r.sugestao_id, texto: "", entendimento: r.entendimento, passo: r.proximo_passo }); return; }
         if (!r.modelo_sugerido) { toast.info("Este número não tem modelo aprovado para retomar a conversa."); return; }
+        const mr = modelos.find((x) => x.template_id === r.modelo_sugerido!.template_id && ehRetomada(x));
+        if (mr && entrarRetomada(mr, r.sugestao_id, r.modelo_sugerido.valores || {}, r.entendimento, r.proximo_passo)) {
+          requestAnimationFrame(() => caixaRef.current?.focus());
+          return;
+        }
         setModeloSugerido({ id: r.sugestao_id, template_id: r.modelo_sugerido.template_id, motivo: r.modelo_sugerido.motivo, valores: r.modelo_sugerido.valores });
         setModeloAberto(true);
         return;
@@ -483,16 +566,32 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
       if ((data as { ok?: boolean; error?: string })?.ok === false) throw new Error((data as { error?: string }).error);
     },
     onSuccess: async (_d, { modelo, valores }) => {
-      if (modeloSugerido?.id) {
-        const enviado = modelo.body.replace(/\{\{(\d+)\}\}/g, (_x, p) => valores[p] || "");
+      const enviado = modelo.body.replace(/\{\{(\d+)\}\}/g, (_x, p) => valores[p] || "");
+      if (retomada?.id && modelo.template_id === retomada.template_id) {
+        void registrarEnvioSugestao(retomada.id, enviado, (valores["2"] || "").trim() === (retomada.valores["2"] || "").trim());
+      } else if (modeloSugerido?.id) {
         void registrarEnvioSugestao(modeloSugerido.id, enviado, modelo.template_id === modeloSugerido.template_id);
       }
       setModeloSugerido(null);
+      setRetomada(null);
+      setSugestao(null);
+      setTexto("");
       toast.success("Modelo enviado.");
       await posEnvio();
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  // Enter ou botão da caixa: dentro da janela vai texto livre; fora dela, o texto da caixa vai no {{2}} da retomada.
+  const enviarCaixa = () => {
+    const t = texto.trim();
+    if (!t || enviarTexto.isPending || enviarModelo.isPending) return;
+    if (janelaAberta) { enviarTexto.mutate(); return; }
+    if (retomada && modeloRetomada) {
+      // a Meta recusa variável com quebra de linha ou 4+ espaços seguidos
+      enviarModelo.mutate({ modelo: modeloRetomada, valores: { "1": retomada.valores["1"] || primeiroNomeDe(nome), "2": t.replace(/\s+/g, " ") } });
+    }
+  };
 
   const assumir = useMutation({
     mutationFn: async () => {
@@ -510,9 +609,20 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
       <header className="flex items-center gap-3 border-b bg-background px-4 py-2.5">
         <Avatar nome={nome} foto={conversa.contact?.profile_picture_url} className="h-10 w-10" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{nome}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {fone(conversa.contact?.contact_phone)}{numero ? ` · pelo ${fone(numero.phone_e164)}` : ""}
+          <p className="flex min-w-0 items-baseline gap-1.5 text-sm font-medium">
+            <span className="truncate">{nome}</span>
+            <span className="shrink-0 font-normal text-muted-foreground">· {fone(conversa.contact?.contact_phone)}</span>
+          </p>
+          {/* Raul (02/12): "não sei quem conversou, se foi pela Zenvia ou pelo Sigma, nem qual número mandou". */}
+          <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+            <span className={cn("shrink-0 rounded px-1.5 py-px text-[11px] font-medium",
+              ehZenvia ? "bg-[#ede7ff] text-[#4b2a9e] dark:bg-[#2c2350] dark:text-[#c9b8ff]" : "bg-[#d9fdd3] text-[#0b5c36] dark:bg-[#103529] dark:text-[#8fe3b5]")}>
+              {ehZenvia ? "Zenvia" : "Sigma · API oficial"}
+            </span>
+            {numero && !ehZenvia && <span className="truncate">Número {fone(numero.phone_e164)}{(numero.responsavel_nome || numero.display_name) ? ` (${numero.responsavel_nome?.split(" ")[0] || numero.display_name})` : ""}</span>}
+            {numero && ehZenvia && <span className="truncate">Número {fone(numero.phone_e164) || "da Zenvia"}</span>}
+            {campanhaConversa && <span className="truncate">· Campanha {campanhaConversa.nome}{campanhaConversa.manual ? " (manual)" : ""}</span>}
+            {quemFalou && <span className="truncate">· Última nossa: {quemFalou}</span>}
           </p>
           {qtdNumeros > 1 && <p className="truncate text-xs font-medium text-foreground">Histórico de {qtdNumeros} números da GSS juntos</p>}
         </div>
@@ -562,15 +672,16 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
       </div>
 
       <footer className="border-t bg-[#f0f2f5] px-4 py-3 dark:bg-[#202c33]">
-        {janelaAberta ? (
-          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (texto.trim()) enviarTexto.mutate(); }}>
+        {janelaAberta || (retomada && modeloRetomada) ? (
+          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); enviarCaixa(); }}>
             <BotaoSugerir liberado={sugestaoLiberada} carregando={sugerir.isPending} onClick={() => sugerir.mutate()} rotulo="Sugerir resposta" compacto />
             <div className="min-w-0 flex-1">
               {sugestao && (
                 <p className="mb-1 flex items-start gap-1 text-xs text-muted-foreground">
                   <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
-                  <span className="min-w-0">
-                    {sugestao.texto ? "Sugestão da IA. Revise antes de enviar." : "A IA leu a conversa: nada a responder agora."}
+                  <span className="line-clamp-2 min-w-0" title={sugestao.entendimento || undefined}>
+                    {!janelaAberta ? "Sugestão da IA (vai no modelo de retomada aprovado)."
+                      : sugestao.texto ? "Sugestão da IA. Revise antes de enviar." : "A IA leu a conversa: nada a responder agora."}
                     {sugestao.entendimento && <> <span className="font-medium text-foreground">Entendeu:</span> {sugestao.entendimento}</>}
                   </span>
                 </p>
@@ -579,18 +690,45 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
                 onChange={(e) => { setTexto(e.target.value); if (!e.target.value.trim()) setSugestao(null); }}
                 placeholder={sugerir.isPending ? "Lendo a conversa…" : "Digite uma mensagem"}
                 className="max-h-40 min-h-10 resize-none bg-background"
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (texto.trim()) enviarTexto.mutate(); } }} />
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviarCaixa(); } }} />
             </div>
-            <Button type="submit" size="icon" className="h-10 w-10 shrink-0 rounded-full" disabled={!texto.trim() || enviarTexto.isPending} aria-label="Enviar">
-              {enviarTexto.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            {!janelaAberta && (
+              <EscolherModelo modelos={modelos} nome={nome} enviando={enviarModelo.isPending} aberto={modeloAberto} onAberto={setModeloAberto}
+                sugerido={modeloSugerido} rotulo="Outro modelo" onEnviar={(modelo, valores) => enviarModelo.mutate({ modelo, valores })} />
+            )}
+            <Button type="submit" size="icon" className="h-10 w-10 shrink-0 rounded-full" disabled={!texto.trim() || enviarTexto.isPending || enviarModelo.isPending} aria-label="Enviar">
+              {enviarTexto.isPending || enviarModelo.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </Button>
           </form>
         ) : ehZenvia ? (
-          // Os modelos da Zenvia ficam na própria Zenvia (não estão no Sigma): fora das 24 h, retoma-se por lá.
-          <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-            <Clock className="h-4 w-4 shrink-0" />
-            O médico não escreve há mais de 24 h. Para retomar, mande um modelo pela Zenvia.
-          </p>
+          // Os modelos da Zenvia ficam na própria Zenvia (não estão no Sigma): fora das 24 h, a sugestão vem para copiar.
+          <div className="space-y-2">
+            {sugestao?.texto && (
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="mb-1 flex items-start gap-1 text-xs text-muted-foreground">
+                    <Sparkles className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span className="min-w-0">Sugestão da IA. Copie e mande pela Zenvia, dentro de um modelo de lá.
+                      {sugestao.entendimento && <> <span className="font-medium text-foreground">Entendeu:</span> {sugestao.entendimento}</>}</span>
+                  </p>
+                  <Textarea value={texto} rows={3} onChange={(e) => setTexto(e.target.value)} className="max-h-40 resize-none bg-background" />
+                </div>
+                <Button type="button" size="sm" className="shrink-0" disabled={!texto.trim()}
+                  onClick={() => navigator.clipboard.writeText(texto.trim()).then(() => toast.success("Texto copiado. Cole na Zenvia."), () => toast.error("Não consegui copiar."))}>
+                  Copiar
+                </Button>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                <Clock className="h-4 w-4 shrink-0" />
+                O médico não escreve há mais de 24 h. Para retomar, mande um modelo pela Zenvia.
+              </p>
+              {!sugestao?.texto && (
+                <BotaoSugerir liberado={sugestaoLiberada} carregando={sugerir.isPending} onClick={() => sugerir.mutate()} rotulo="Sugerir resposta" />
+              )}
+            </div>
+          </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             {sugestao && !sugestao.texto && (sugestao.entendimento || sugestao.passo) && (
@@ -599,7 +737,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
                 <span className="min-w-0">
                   {sugestao.entendimento && <><span className="font-medium text-foreground">A IA entendeu:</span> {sugestao.entendimento} </>}
                   {sugestao.passo && <><span className="font-medium text-foreground">Próximo passo:</span> {PASSO_ROTULO[sugestao.passo] ?? sugestao.passo}. </>}
-                  O modelo que leva a resposta em texto livre ainda espera aprovação da Meta; o convite repetiria a pergunta que ele já respondeu.
+                  {!modeloRetomada && "Este número ainda não tem o modelo de retomada aprovado; o convite repetiria a pergunta que ele já respondeu."}
                 </span>
               </p>
             )}
@@ -682,8 +820,8 @@ function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; au
   );
 }
 
-function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, sugerido, onEnviar }: {
-  modelos: ModeloConversa[]; nome: string; enviando: boolean; aberto: boolean; onAberto: (v: boolean) => void;
+function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, sugerido, onEnviar, rotulo }: {
+  modelos: ModeloConversa[]; nome: string; enviando: boolean; aberto: boolean; onAberto: (v: boolean) => void; rotulo?: string;
   sugerido: { template_id: string; motivo: string | null; valores?: Record<string, string> } | null;
   onEnviar: (m: ModeloConversa, valores: Record<string, string>) => void;
 }) {
@@ -709,8 +847,8 @@ function EscolherModelo({ modelos, nome, enviando, aberto, onAberto: setAberto, 
   return (
     <Popover open={aberto} onOpenChange={setAberto}>
       <PopoverTrigger asChild>
-        <Button size="sm" disabled={modelos.length === 0} title={modelos.length === 0 ? "Este número não tem modelo aprovado" : undefined}>
-          Enviar modelo
+        <Button size="sm" variant={rotulo ? "outline" : "default"} className={rotulo ? "h-10 shrink-0" : undefined} disabled={modelos.length === 0} title={modelos.length === 0 ? "Este número não tem modelo aprovado" : undefined}>
+          {rotulo || "Enviar modelo"}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[380px] space-y-3">

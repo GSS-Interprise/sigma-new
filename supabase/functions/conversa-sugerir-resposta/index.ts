@@ -280,6 +280,20 @@ Deno.serve(async (req) => {
       return json({ texto: e.texto, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
     }
 
+    // Zenvia fora das 24 h (02/12, Heron: "não interessa se é API oficial ou não, quer a mensagem sugerida"): os modelos
+    // da Zenvia não estão no Sigma, então a IA escreve o texto e a tela mostra para copiar e mandar pela Zenvia.
+    if (inst.provider === "zenvia") {
+      if (!msgs.some((m) => !m.from_me)) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
+      const p = promptTexto(ctx, conversa);
+      const g = await gerar(svc, p.sistema, p.pedido, true, espera);
+      const e = lerSugestao(g.texto);
+      const { data: s } = await svc.from("conversa_sugestoes").insert({
+        conversation_id: conversaId, user_id: userId, tipo: "texto", texto_sugerido: e.texto || "", modelo_ia: g.modelo, motor: g.motor,
+        automatica: automatico, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
+      }).select("id").single();
+      return json({ fora_janela: true, zenvia: true, texto: e.texto, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
+    }
+
     // Janela fechada: a Meta só aceita modelo aprovado. Mesma lista que a tela mostra (RPC conversa_modelos), chamada
     // com o JWT da pessoa porque a RPC exige auth.uid().
     const usr = automatico ? svc : createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: `Bearer ${jwt}` } }, auth: { persistSession: false } });
