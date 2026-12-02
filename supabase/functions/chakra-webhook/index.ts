@@ -655,9 +655,11 @@ async function forwardCampaignAi(
     message.documentMessage ? "document" : "",
     "text",
   );
+  // Áudio vai para a IA como "[audio]": a campanha-ia-responder baixa e transcreve pela mídia gravada em sigzap_messages.
+  // Sem isso o áudio do médico nunca chegava à IA (02/12/2026, Carlos Vinicius ficou 1 h sem resposta).
   const aiText = messageText || (message.interactiveMessage
     ? `[Mensagem interativa recebida${message.interactiveMessage.type ? ` · ${message.interactiveMessage.type}` : ""}]`
-    : "");
+    : message.audioMessage ? "[audio]" : "");
   const msgId = firstText(key.id);
   if (!phone || !aiText || !msgId) return;
 

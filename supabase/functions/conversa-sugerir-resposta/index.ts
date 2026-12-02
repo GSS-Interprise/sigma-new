@@ -345,8 +345,12 @@ entendimento, a intenção e o próximo passo.</formato>`, true, espera);
       motor = g.motor;
       escolha = escolhaDoModelo(g.texto, modelos) || escolha;
     }
+    // Guarda o modelo como o médico vai ler (Raul, 02/12: o Painel mostrava "Olá, Dr(a). {{1}}..."). O nome vem do
+    // cadastro quando a IA não preencheu; campo que ninguém preencheu fica com {{n}} e o Painel não mostra como sugestão.
+    const valoresTexto: Record<string, string> = { "1": ctx.contato?.nome?.split(" ")[0] || "", ...escolha.valores };
+    const corpoPreenchido = escolha.modelo.body.replace(/\{\{(\d+)\}\}/g, (x, n) => valoresTexto[n]?.trim() || x);
     const { data: s } = await svc.from("conversa_sugestoes")
-      .insert({ conversation_id: conversaId, user_id: userId, tipo: "modelo", texto_sugerido: escolha.modelo.body, template_id: escolha.modelo.template_id, modelo_ia: modeloIa, motor })
+      .insert({ conversation_id: conversaId, user_id: userId, tipo: "modelo", texto_sugerido: corpoPreenchido, template_id: escolha.modelo.template_id, modelo_ia: modeloIa, motor })
       .select("id").single();
     return json({
       fora_janela: true,

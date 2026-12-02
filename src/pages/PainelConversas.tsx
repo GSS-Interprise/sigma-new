@@ -274,12 +274,14 @@ function Cartao({ c, agora, urgente, quente, dono, ent }: { c: Conversa; agora: 
   // Heron: "se o Danilo demorar 6 horas, tem que aparecer que o Danilo está demorando 6 horas"
   const devendo = esperaMin !== null && c.assumido_por && !situacao(c) ? c.assumido_por.split(" ")[0] : null;
   const resumo = c.resumo || (c.objecao ? `Objeção: ${c.objecao}` : null);
-  // Conversa da Zenvia não abre no Sigma (a resposta é dada na Zenvia): o cartão só informa.
-  const classe = cn("rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", c.fonte === "sigma" && "hover:border-primary/60",
+  // Zenvia também abre (02/12, Raul: "por que não vemos a conversa da Zenvia?"): o Painel devolve a conversa espelhada
+  // em Conversas. Sem ela (médico que ainda não tem conversa espelhada), o cartão só informa.
+  const abre = !!c.conversation_id;
+  const classe = cn("rounded-lg border bg-card p-3 text-sm shadow-sm transition-colors", abre && "hover:border-primary/60",
     urgente && "border-l-4 border-l-red-500");
-  const Corpo = ({ children }: { children: ReactNode }) => c.fonte === "zenvia"
-    ? <div>{children}</div>
-    : <Link to={`/conversas?conversa=${c.conversation_id}`} className="block">{children}</Link>;
+  const Corpo = ({ children }: { children: ReactNode }) => abre
+    ? <Link to={`/conversas?conversa=${c.conversation_id}&de=painel`} className="block">{children}</Link>
+    : <div>{children}</div>;
   return (
     <div className={classe}>
     <Corpo>
@@ -353,7 +355,7 @@ function Sugestao({ c, ent }: { c: Conversa; ent: Entendimento | null }) {
           {e.proximo_passo && <span className="min-w-0 truncate rounded-full bg-background px-2 py-0.5 text-[11px] text-foreground">{PASSO[e.proximo_passo] ?? e.proximo_passo}</span>}
         </p>
         {entendeu}
-        <Link to={`/conversas?conversa=${c.conversation_id}`}
+        <Link to={`/conversas?conversa=${c.conversation_id}&de=painel`}
           className="mt-1.5 inline-flex h-8 items-center rounded-md border bg-background px-3 text-xs font-medium hover:bg-muted">
           Abrir e mandar modelo
         </Link>
@@ -382,7 +384,7 @@ function Sugestao({ c, ent }: { c: Conversa; ent: Entendimento | null }) {
       </p>
       {entendeu}
       <p className="mt-1 line-clamp-3 text-xs text-foreground">{texto}</p>
-      <Link to={`/conversas?conversa=${c.conversation_id}${id ? `&sugestao=${id}` : ""}`}
+      <Link to={`/conversas?conversa=${c.conversation_id}&de=painel${id ? `&sugestao=${id}` : ""}`}
         className="mt-1.5 inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
         Abrir e enviar
       </Link>

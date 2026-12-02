@@ -1,4 +1,4 @@
-import { transcreverBase64 } from "../_shared/transcrever_audio.ts";
+import { transcreverAudio, transcreverBase64 } from "../_shared/transcrever_audio.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { sendWhatsAppText } from "../_shared/evo-sender.ts";
@@ -506,9 +506,33 @@ serve(async (req) => {
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) throw new Error("GEMINI_API_KEY não configurada");
 
+    // Áudio do número oficial (Chakra): a mídia já está gravada em sigzap_messages pelo receiver (02/12/2026; antes o
+    // áudio nem chegava aqui). A mídia pode gravar alguns segundos depois do aviso, então tenta 3 vezes.
+    let audioOficial = false;
+    if (message_type === "audio" && msg_id) {
+      for (let i = 0; i < 3 && !audioOficial; i++) {
+        const { data: m } = await supabase.from("sigzap_messages")
+          .select("id, media_url, media_mime_type, transcricao").eq("wa_message_id", msg_id).limit(1).maybeSingle();
+        if (m?.transcricao || m?.media_url) {
+          audioOficial = true;
+          try {
+            const t = m.transcricao && m.transcricao !== "[sem fala]" ? m.transcricao : m.media_url ? await transcreverAudio(m.media_url, m.media_mime_type) : null;
+            if (t && t !== "[sem fala]") {
+              processedText = finalText && finalText !== "[audio]" ? `${finalText}\n[Áudio do médico]: ${t}` : `[Áudio do médico]: ${t}`;
+              if (!m.transcricao) await supabase.from("sigzap_messages").update({ transcricao: t, transcricao_em: new Date().toISOString() }).eq("id", m.id);
+            }
+          } catch (e: any) {
+            console.warn(`[ia] ⚠️ Transcrição do áudio oficial: ${e.message}`);
+          }
+        } else {
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    }
+
     // Áudio: decrypt via Evolution → Whisper
     if (
-      message_type === "audio" && msg_id &&
+      !audioOficial && message_type === "audio" && msg_id &&
       ((instance_name && evoUrl && evoKey) || media_url)
     ) {
       console.log(`[ia] 🎙️ Decrypt áudio (msg ${msg_id})`);

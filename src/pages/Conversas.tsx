@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, isToday, isYesterday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { AlertTriangle, Check, CheckCheck, Clock, FileText, Loader2, MessageSquareText, Search, Send, Sparkles, UserCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, CheckCheck, Clock, FileText, Loader2, MessageSquareText, Search, Send, Sparkles, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -158,7 +158,17 @@ export default function Conversas() {
   return (
     <AppLayout
       hideFooter
-      headerActions={<div><h1 className="text-2xl font-bold">Conversas</h1><p className="text-sm text-muted-foreground">Todos os números oficiais da GSS</p></div>}
+      headerActions={
+        <div className="flex items-center gap-3">
+          {/* Veio de um cartão do Painel: volta com um clique (Raul, 02/12) */}
+          {params.get("de") === "painel" && (
+            <Button asChild variant="outline" size="sm">
+              <Link to="/painel-de-conversas"><ArrowLeft className="mr-1 h-4 w-4" />Painel</Link>
+            </Button>
+          )}
+          <div><h1 className="text-2xl font-bold">Conversas</h1><p className="text-sm text-muted-foreground">Todos os números oficiais da GSS</p></div>
+        </div>
+      }
     >
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-1 px-4 pt-2.5" role="tablist" aria-label="Tipo de número">
