@@ -13,6 +13,16 @@
       }
     },
     {
+      "nome": "plantoes_hoje",
+      "pergunta": "Quantos plantões temos hoje?",
+      "ferramenta": "escalas_hospitais",
+      "argumentos": { "data_inicio": "{hoje}" },
+      "paridade": {
+        "plantoes": "select count(*) from drescala_escala_v where data = '{hoje}'",
+        "descobertos": "select count(*) from drescala_escala_v where furo and data = '{hoje}'"
+      }
+    },
+    {
       "nome": "furos_semana",
       "pergunta": "Quais plantões estão descobertos esta semana?",
       "ferramenta": "plantoes_descobertos",

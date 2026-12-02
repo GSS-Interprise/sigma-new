@@ -295,12 +295,13 @@ async function tratar(svc: SupabaseClient, s: Sessao, m: Msg): Promise<unknown |
         const dominioGuia = nome === "sigma_guia" ? String(args.dominio ?? "").trim().toLowerCase() || null : null;
         await registrar({ ok: true, resultado_hash: hash, fonte_atualizada_em: r.fonte.atualizado_em,
           ...(dominioGuia ? { dominio: dominioGuia } : {}) });
-        // structuredContent pequeno de propósito: há cliente que mostra só ele ao modelo, então leva o resumo e os
-        // totais; a lista completa vai no texto. O hash prova que dois sócios receberam o mesmo fato.
+        // Há cliente que mostra ao modelo só o structuredContent: com só resumo e totais, a lista sumia (02/12, Ramone
+        // pediu as conversas do Danilo e o Claude respondeu "o Sigma só devolveu o total"). Por isso o detalhe vai
+        // nos dois. O hash prova que dois sócios receberam o mesmo fato.
         return ok({
           content: [{ type: "text", text: renderizar(r) }],
           structuredContent: {
-            resumo: r.resumo, totais: r.totais ?? {}, fonte: r.fonte, cortado: r.cortado ?? null,
+            resumo: r.resumo, detalhe: r.corpo?.trim() || null, totais: r.totais ?? {}, fonte: r.fonte, cortado: r.cortado ?? null,
             protocolo: PROTOCOLO_VERSAO, dominio: exp.dominioDe.get(nome), hash,
           },
         });

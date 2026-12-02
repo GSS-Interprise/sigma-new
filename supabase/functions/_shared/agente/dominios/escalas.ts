@@ -43,32 +43,47 @@ const cortado = (n: number, dica: string) => (n >= LIMITE_LINHAS ? { mostrados: 
 // O texto do corte vinha dentro do corpo antes do protocolo; agora é o `cortado` do Resultado (mesma frase).
 
 async function escalasHospitais(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  // Período opcional (02/12, Ramone perguntou "quantos plantões hoje" e só havia os 7 dias fixos). Sem período, os
+  // próximos 7 dias como antes: o texto e o hash da pergunta sem argumento não mudam.
+  const hoje = hojeBR(ctx.agora);
+  const ini = lerData(a.data_inicio, hoje, hoje);
+  const fim = a.data_inicio ? lerData(a.data_fim, ini, hoje) : lerData(a.data_fim, somaDias(hoje, 6), hoje);
+  if (!periodoValido(ini, fim, 31)) throw new ErroFerramenta("período inválido (data_fim antes do início ou mais de 31 dias)");
   const fonte = await frescor(ctx);
   let ls = await locais(ctx);
   if (a.busca) {
     const ids = new Set(acharHospitais(ls, String(a.busca)).map((l) => l.id));
     ls = ls.filter((l) => ids.has(l.id));
   }
-  const hoje = hojeBR(ctx.agora);
-  const { data, error } = await ctx.svc.from("drescala_plantoes").select("local_id,furo")
-    .gte("data", hoje).lte("data", somaDias(hoje, 6)).limit(20000);
-  if (error) throw error;
+  // Paginado: o PostgREST devolve no máximo 1000 linhas por chamada, e 31 dias passam disso.
   const cont = new Map<number, { t: number; f: number }>();
-  for (const r of data || []) {
-    const c = cont.get(r.local_id) || { t: 0, f: 0 };
-    c.t++; if (r.furo) c.f++;
-    cont.set(r.local_id, c);
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await ctx.svc.from("drescala_plantoes").select("id,local_id,furo")
+      .gte("data", ini).lte("data", fim).order("id").range(de, de + 999);
+    if (error) throw error;
+    for (const r of data || []) {
+      const c = cont.get(r.local_id) || { t: 0, f: 0 };
+      c.t++; if (r.furo) c.f++;
+      cont.set(r.local_id, c);
+    }
+    if ((data || []).length < 1000) break;
   }
   const itens = ls.map((l) => ({ l, c: cont.get(l.id) || { t: 0, f: 0 } }))
     .filter((x) => a.busca || x.c.t > 0)
     .sort((x, y) => y.c.f - x.c.f || y.c.t - x.c.t);
   if (!itens.length) return { resumo: "Nenhum hospital encontrado.", dados: [], totais: { hospitais: 0 }, fonte };
   const linhas = itens.map((x) => `- ${x.l.nome}${x.l.cidade ? ` (${x.l.cidade})` : ""}: ${x.c.t} plantões, ${x.c.f} descobertos`);
+  const plantoes = itens.reduce((s, x) => s + x.c.t, 0), descobertos = itens.reduce((s, x) => s + x.c.f, 0);
+  const periodo = ini === fim ? `em ${diaBR(ini)}` : `de ${diaBR(ini)} a ${diaBR(fim)}`;
   return {
-    resumo: `Hospitais com plantão de ${diaBR(hoje)} a ${diaBR(somaDias(hoje, 6))}:`,
+    resumo: a.data_inicio || a.data_fim
+      ? `**${plantoes} plantões ${periodo}** em ${itens.length} hospitais; ${descobertos} descobertos. Por hospital:`
+      : `Hospitais com plantão de ${diaBR(ini)} a ${diaBR(fim)}:`,
     corpo: "\n" + linhas.join("\n"),
-    dados: { de: hoje, hospitais: itens.map((x) => [x.l.id, x.c.t, x.c.f]) },
-    totais: { hospitais: itens.length, plantoes: itens.reduce((s, x) => s + x.c.t, 0), descobertos: itens.reduce((s, x) => s + x.c.f, 0) },
+    dados: a.data_inicio || a.data_fim
+      ? { de: ini, ate: fim, hospitais: itens.map((x) => [x.l.id, x.c.t, x.c.f]) }
+      : { de: ini, hospitais: itens.map((x) => [x.l.id, x.c.t, x.c.f]) },
+    totais: { hospitais: itens.length, plantoes, descobertos },
     fonte,
   };
 }
@@ -186,7 +201,7 @@ async function quemEstaEscalado(ctx: Ctx, a: Record<string, unknown>): Promise<R
 export const escalas: Dominio = {
   id: "escalas",
   titulo: "Escalas e plantões (Dr. Escala)",
-  versao: "1.0.0",
+  versao: "1.1.0",
   status: "ativo",
   resumo: "plantões dos hospitais que a GSS escala, plantões descobertos (furos), quem está de plantão e a agenda de um médico.",
   frescor,
@@ -201,6 +216,7 @@ export const escalas: Dominio = {
     ],
     rotas: [
       { pergunta: "Quais hospitais a GSS escala / qual o nome certo de um hospital", ferramenta: "escalas_hospitais", observacao: "mostra plantões e furos dos próximos 7 dias" },
+      { pergunta: "Quantos plantões há hoje / amanhã / num dia ou período, somando todos os hospitais", ferramenta: "escalas_hospitais", observacao: "data_inicio e data_fim (até 31 dias); o total vem no resumo" },
       { pergunta: "Como está a escala do hospital X num dia ou período", ferramenta: "escalas_do_hospital", observacao: "até 31 dias" },
       { pergunta: "Quais plantões estão descobertos", ferramenta: "plantoes_descobertos", observacao: "padrão de hoje a 7 dias; até 62 dias" },
       { pergunta: "Quem está de plantão agora / num horário", ferramenta: "quem_esta_escalado", observacao: "sem 'profissional'" },
@@ -221,8 +237,15 @@ export const escalas: Dominio = {
     {
       nome: "escalas_hospitais",
       titulo: "Hospitais com escala no Dr. Escala",
-      descricao: "Lista os hospitais/unidades que a GSS escala pelo Dr. Escala, com quantos plantões e quantos plantões descobertos (furos) há nos próximos 7 dias. Use para descobrir o nome certo de um hospital.",
-      inputSchema: { type: "object", properties: { busca: { type: "string", description: "Parte do nome ou da cidade (opcional)" } } },
+      descricao: "Lista os hospitais/unidades que a GSS escala pelo Dr. Escala, com quantos plantões e quantos plantões descobertos (furos) há no período (padrão: próximos 7 dias). Use para descobrir o nome certo de um hospital ou para o total de plantões de hoje, de um dia ou de um período.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          busca: { type: "string", description: "Parte do nome ou da cidade (opcional)" },
+          data_inicio: { type: "string", description: "AAAA-MM-DD, DD/MM/AAAA, 'hoje' ou 'amanhã' (opcional; padrão: hoje)" },
+          data_fim: { type: "string", description: "Último dia (opcional; com data_inicio, padrão = data_inicio; sem período, 7 dias; máx. 31 dias)" },
+        },
+      },
       executar: escalasHospitais,
     },
     {
