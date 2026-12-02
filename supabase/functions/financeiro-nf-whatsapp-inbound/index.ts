@@ -241,7 +241,10 @@ serve(async (req) => {
           confianca: "fraca", motivo: `não é nota fiscal: ${oQue}`.slice(0, 1000),
         }, { onConflict: "mensagem_id" });
         if (!silencioso) {
-          try {
+          // Só responde sozinho a quem tem nota pedida e ainda não mandou. Médico que já mandou a nota (já lida e no
+          // Conta Azul, esperando o repasse) e mandou um print cobrando, ou fornecedor que nem é médico, recebia
+          // "não é a nota fiscal" e se sentia ignorado (Mavi, 02/12). Nesses casos só o financeiro é avisado.
+          if (pedido.aberto) try {
             await chakraApi(
               `/v1/ext/plugin/whatsapp/${sender.chakra_plugin_id}/api/v24.0/${sender.chakra_phone_number_id}/messages`,
               {
@@ -265,7 +268,9 @@ serve(async (req) => {
                 : "";
               const { data: m } = await svc.from("comunicacao_mensagens").insert({
                 canal_id: canalId, user_id: autor, user_nome: "Notas fiscais",
-                mensagem: `🖼️ *Imagem que não é nota* — ${quemTxt} mandou ${oQue}. Pode ser contestação de horas ou valor: confira e responda.${pedidoTxt}`,
+                mensagem: `🖼️ *Imagem que não é nota* — ${quemTxt} mandou ${oQue}. ` + (pedido.aberto
+                  ? `Pode ser contestação de horas ou valor: confira e responda.${pedidoTxt}`
+                  : "Não há nota pendente deste número, então não respondemos automaticamente: responda pelo WhatsApp do financeiro."),
               }).select("id").single();
               if (m && parts?.length) {
                 await svc.from("comunicacao_notificacoes").insert(
