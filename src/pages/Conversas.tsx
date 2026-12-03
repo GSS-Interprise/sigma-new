@@ -231,7 +231,7 @@ export default function Conversas() {
               <div className="flex items-center gap-2">
                 <div className="relative min-w-0 flex-1">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome, telefone ou palavra" aria-label="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
+                  <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar" title="Busca por nome, telefone ou palavra da conversa" aria-label="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
                 </div>
                 <select value={dono} onChange={(e) => setDono(e.target.value as DonoConversa)} aria-label="De quem é a conversa"
                   disabled={buscando} title={buscando ? "A busca procura em todas as conversas" : "De quem é a conversa"}
