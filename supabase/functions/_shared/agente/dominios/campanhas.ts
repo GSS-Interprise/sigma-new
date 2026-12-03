@@ -8,7 +8,7 @@
 //     que grava o mesmo status).
 import type { Ctx, Dominio, Fonte, Resultado } from "../tipos.ts";
 import { ErroFerramenta } from "../tipos.ts";
-import { diaBR, hojeBR, lerData, momentoBR, semAcento } from "../tempo.ts";
+import { diaBR, hojeBR, lerData, momentoBR, periodoValido, semAcento, somaDias } from "../tempo.ts";
 import { agruparMotivos } from "../motivos.ts";
 
 const FONTE = "Sigma (campanhas)";
@@ -203,12 +203,62 @@ async function campanhasAcompanhamento(ctx: Ctx, a: Record<string, unknown>): Pr
   };
 }
 
+const MAX_DIAS_PERIODO = 92;
+type LinhaPeriodo = { campanha_id: string; campanha: string; status: string; tipo_envio: string | null; enviados: number; falharam: number; responderam: number; convertidos: number };
+
+/** Período do sócio: sem nada = últimos 7 dias até hoje; só "de" = de até hoje; só "ate" = 7 dias até ele. */
+export function lerPeriodo(a: Record<string, unknown>, hoje: string): { de: string; ate: string } {
+  const temDe = String(a.de ?? "").trim() !== "";
+  const ate = lerData(a.ate, hoje, hoje);
+  const de = temDe ? lerData(a.de, undefined, hoje) : somaDias(ate, -6);
+  if (ate > hoje) throw new ErroFerramenta("o fim do período está no futuro: resultado só existe depois de acontecer");
+  if (!periodoValido(de, ate, MAX_DIAS_PERIODO)) throw new ErroFerramenta(`período inválido: o início vem antes do fim e cabe em até ${MAX_DIAS_PERIODO} dias`);
+  return { de, ate };
+}
+
+async function campanhasResultadoPeriodo(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const { de, ate } = lerPeriodo(a, hojeBR(ctx.agora));
+  let c: Campanha | null = null;
+  if (String(a.campanha ?? "").trim()) {
+    const r = await resolver(ctx, a.campanha);
+    if ("resumo" in r) return r;
+    c = r;
+  }
+  const { data, error } = await ctx.svc.rpc("agente_campanhas_periodo", { p_de: de, p_ate: ate, p_campanha: c?.id ?? null });
+  if (error) throw error;
+  const rows = ((data || []) as LinhaPeriodo[]).map((r) => ({ ...r, enviados: Number(r.enviados), falharam: Number(r.falharam), responderam: Number(r.responderam), convertidos: Number(r.convertidos) }));
+  const soma = (k: "enviados" | "falharam" | "responderam" | "convertidos") => rows.reduce((s, r) => s + r[k], 0);
+  // Zenvia: os disparos dela entram no total da Home; as respostas não passam pelo Sigma, então ficam só os envios.
+  let zenvia = 0;
+  if (!c) {
+    const { count, error: ez } = await ctx.svc.from("zenvia_disparos").select("message_id", { count: "exact", head: true })
+      .gte("dia", de).lte("dia", ate).eq("saiu", true);
+    if (ez) throw ez;
+    zenvia = count ?? 0;
+  }
+  const periodo = de === ate ? diaBR(de) : `${diaBR(de)} a ${diaBR(ate)}`;
+  const alvo = c ? `de ${c.nome.trim()}` : "de prospecção";
+  const totais = { campanhas: rows.length, enviados: soma("enviados"), falharam: soma("falharam"), responderam: soma("responderam"), convertidos: soma("convertidos"), zenvia };
+  const fonte = await frescor(ctx);
+  const linhaZ = zenvia ? ` Pela Zenvia saíram mais ${zenvia} disparos no período (as respostas da Zenvia não passam pelo Sigma).` : "";
+  if (!rows.length) {
+    return { resumo: `**${periodo}**: nenhum médico recebeu a primeira mensagem, respondeu ou foi convertido nas campanhas ${alvo}.${linhaZ}${c ? outrasTexto(c) : ""}`, dados: { de, ate, campanha: c?.id ?? null, campanhas: [] }, totais, fonte };
+  }
+  return {
+    resumo: `**${periodo}**, campanhas ${alvo}: ${totais.enviados} médicos receberam a primeira mensagem, ${totais.responderam} responderam e ${totais.convertidos} foram convertidos.${linhaZ}${c ? outrasTexto(c) : ""}`,
+    corpo: "\n" + rows.map((r) => `- **${r.campanha.trim()}** (${r.status}, ${modo(r)}): enviados ${r.enviados} · responderam ${r.responderam} · convertidos ${r.convertidos} · falharam ${r.falharam}`).join("\n"),
+    dados: { de, ate, campanha: c?.id ?? null, campanhas: rows.map((r) => [r.campanha_id, r.enviados, r.falharam, r.responderam, r.convertidos]) },
+    totais,
+    fonte,
+  };
+}
+
 export const campanhas: Dominio = {
   id: "campanhas",
   titulo: "Campanhas de prospecção",
-  versao: "1.1.0",
+  versao: "1.2.0",
   status: "ativo",
-  resumo: "campanhas de prospecção de médicos: ativas, funil de cada uma, disparos do dia e o acompanhamento (Kanban).",
+  resumo: "campanhas de prospecção de médicos: ativas, funil de cada uma, disparos do dia, resultado de um período (semana, mês) e o acompanhamento (Kanban).",
   frescor,
   guia: {
     proposito: "Responde sobre as campanhas de prospecção de médicos da GSS no Sigma (WhatsApp pela API oficial, com IA ou com a equipe conversando). Os números são os mesmos do Resumo da campanha e do Kanban de acompanhamento, ao vivo.",
@@ -223,12 +273,14 @@ export const campanhas: Dominio = {
       { termo: "Interessado", definicao: "médico quente ou convertido no Kanban, ou com a conversa classificada como interessado (mesma regra do Raio-X)." },
       { termo: "Convertido", definicao: "médico marcado como convertido pela equipe ou encaminhado para Contratos (etapa \"na escala\"). Depende de a equipe registrar no Kanban." },
       { termo: "Disparo do dia", definicao: "médico que recebeu a PRIMEIRA mensagem da campanha naquele dia, em hora de Brasília. Reenvio e conversa não contam." },
+      { termo: "Resultado do período", definicao: "conta cada coisa na data em que aconteceu, em hora de Brasília: enviados = médicos que receberam a PRIMEIRA mensagem no período; responderam = médicos cuja primeira resposta chegou no período (mesmo que o envio tenha sido antes); convertidos = médicos convertidos hoje cuja conversão foi registrada no período." },
       { termo: "Etapas do acompanhamento", definicao: "as colunas do Kanban: novo, contatado, respondeu, em atendimento (alguém da equipe assumiu), qualificado, encaminhado (avançou na oportunidade), convertido, perdido. Em campanha com IA o Kanban só mostra quem respondeu ou foi movido pela equipe; quem só recebeu a mensagem está em \"enviados\", não no Kanban." },
     ],
     rotas: [
       { pergunta: "Quais campanhas estão rodando / como estão as campanhas", ferramenta: "campanhas_ativas", observacao: "padrão: ativas; situacao=pausadas ou finalizadas se pedirem" },
       { pergunta: "Como está a campanha X (funil, números que disparam, falhas)", ferramenta: "campanhas_funil" },
       { pergunta: "Quantos disparos saíram hoje / num dia", ferramenta: "campanhas_disparos_dia" },
+      { pergunta: "Quantos responderam / converteram nesta semana, no mês, entre duas datas", ferramenta: "campanhas_resultado_periodo", observacao: "de/ate em AAAA-MM-DD; sem datas = últimos 7 dias; campanha opcional" },
       { pergunta: "Quantos médicos em atendimento, qualificados, convertidos (Kanban)", ferramenta: "campanhas_acompanhamento", observacao: "sem campanha = todas" },
     ],
     regras: [
@@ -242,6 +294,8 @@ export const campanhas: Dominio = {
       "Não tem campanhas de e-mail marketing nem orçamento/custo de campanha.",
       "Não tem os toques no Instagram e no LinkedIn por campanha.",
       "Não cria, pausa nem altera campanha: só leitura.",
+      "\"Convertidos no período\" é aproximado: a data da conversão só é registrada com segurança desde 06/08/2026, e conversões antigas podem cair na data de outra mudança de etapa. Para o total de convertidos, use campanhas_ativas ou campanhas_funil.",
+      "Resultado do período: no máximo 92 dias por pergunta. Zenvia entra só com os disparos (as respostas dela não passam pelo Sigma).",
     ],
   },
   ferramentas: [
@@ -275,6 +329,20 @@ export const campanhas: Dominio = {
         properties: { data: { type: "string", description: "AAAA-MM-DD, DD/MM/AAAA, 'hoje' ou 'ontem' (padrão: hoje)" } },
       },
       executar: campanhasDisparosDia,
+    },
+    {
+      nome: "campanhas_resultado_periodo",
+      titulo: "Resultado de um período",
+      descricao: "Quantos médicos receberam a primeira mensagem, responderam e foram convertidos num período (ex.: esta semana, o mês), por campanha. Sem datas: últimos 7 dias até hoje. Máximo 92 dias.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          de: { type: "string", description: "Início: AAAA-MM-DD, DD/MM/AAAA, 'hoje' ou 'ontem' (padrão: 6 dias antes do fim)" },
+          ate: { type: "string", description: "Fim, incluído: AAAA-MM-DD, DD/MM/AAAA, 'hoje' ou 'ontem' (padrão: hoje)" },
+          campanha: { type: "string", description: "Nome ou parte do nome (opcional; sem = todas)" },
+        },
+      },
+      executar: campanhasResultadoPeriodo,
     },
     {
       nome: "campanhas_acompanhamento",
