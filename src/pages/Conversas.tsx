@@ -18,8 +18,8 @@ import { SigZapDocumentCard } from "@/components/sigzap/SigZapDocumentCard";
 import { cn } from "@/lib/utils";
 import { motivoLegivel, nomeModelo, nomeProprio, trechoModelo } from "@/lib/textoDono";
 import {
-  PASSO_ROTULO, registrarEnvioSugestao, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
-  type ConversaItem, type FiltroConversa, type Mensagem, type ModeloConversa, type NumeroConversa, type SugestaoResposta,
+  PASSO_ROTULO, registrarEnvioSugestao, useBuscaNasMensagens, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
+  type AchadoMensagem, type ConversaItem, type FiltroConversa, type Mensagem, type ModeloConversa, type NumeroConversa, type SugestaoResposta,
 } from "@/components/conversas/useConversas";
 
 /**
@@ -139,6 +139,7 @@ export default function Conversas() {
     [numeroSel, numeros, todosNumeros, buscando],
   );
   const lista = useListaConversas(instanceIds, filtroEfetivo, buscaAplicada, user?.id || null);
+  const nasMensagens = useBuscaNasMensagens(buscando ? instanceIds : [], buscaAplicada);
   // Um médico, uma linha (Heron, 01/12): o mesmo telefone em vários números da GSS aparece uma vez só, na conversa
   // mais recente; ao abrir, a linha do tempo junta todos os números (conversa_unificada).
   const { conversas, outrosNumeros } = useMemo(() => {
@@ -223,7 +224,7 @@ export default function Conversas() {
             <div className="space-y-2 border-b p-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar médico: nome ou telefone" className="h-9 pl-9" />
+                <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
               </div>
               {buscando && (
                 <p className="text-xs text-muted-foreground">
@@ -244,9 +245,13 @@ export default function Conversas() {
             <div className="min-h-0 flex-1 overflow-y-auto">
               {lista.isLoading ? (
                 <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando conversas…</div>
+              ) : buscando ? (
+                <ResultadoBusca contatos={conversas} achados={nasMensagens.data || []} carregandoMensagens={nasMensagens.isLoading}
+                  termo={buscaAplicada.trim()} conversaId={conversaId} mostrarNumero={!numeroSel} outrosNumeros={outrosNumeros}
+                  numeroPorInstancia={numeroPorInstancia} onAbrir={abrir} />
               ) : conversas.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
-                  {buscando ? (numeroSel ? "Nenhuma conversa com esse nome ou telefone neste número." : "Nenhuma conversa com esse nome ou telefone.") : filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
                 </p>
               ) : (
                 <ul>
@@ -256,7 +261,7 @@ export default function Conversas() {
                   ))}
                 </ul>
               )}
-              {lista.hasNextPage && (
+              {lista.hasNextPage && !buscando && (
                 <div className="p-3 text-center">
                   <Button variant="ghost" size="sm" onClick={() => lista.fetchNextPage()} disabled={lista.isFetchingNextPage}>
                     {lista.isFetchingNextPage ? "Carregando…" : "Carregar mais"}
@@ -277,6 +282,85 @@ export default function Conversas() {
         </div>
       </div>
     </AppLayout>
+  );
+}
+
+// Trecho da mensagem em volta do termo achado, com o termo em destaque.
+function TrechoAchado({ texto, termo }: { texto: string; termo: string }) {
+  const i = semAcento(texto).indexOf(semAcento(termo));
+  if (i < 0) return <>{texto.slice(0, 120)}</>;
+  const ini = Math.max(0, i - 40);
+  const fim = i + termo.length;
+  return (
+    <>
+      {ini > 0 && "…"}{texto.slice(ini, i)}
+      <mark className="rounded-sm bg-amber-200 px-0.5 text-foreground dark:bg-amber-500/40">{texto.slice(i, fim)}</mark>
+      {texto.slice(fim, fim + 80)}{fim + 80 < texto.length && "…"}
+    </>
+  );
+}
+
+function ResultadoBusca({ contatos, achados, carregandoMensagens, termo, conversaId, mostrarNumero, outrosNumeros, numeroPorInstancia, onAbrir }: {
+  contatos: ConversaItem[]; achados: AchadoMensagem[]; carregandoMensagens: boolean; termo: string; conversaId: string | null;
+  mostrarNumero: boolean; outrosNumeros: Map<string, number>; numeroPorInstancia: Map<string, NumeroConversa>;
+  onAbrir: (c: ConversaItem) => void;
+}) {
+  const titulo = "px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground";
+  if (contatos.length === 0 && achados.length === 0 && !carregandoMensagens) {
+    return (
+      <p className="p-6 text-center text-sm text-muted-foreground">
+        Nada com “{termo}” {mostrarNumero ? "em nenhum número" : "neste número"}: nem no nome, nem no telefone, nem nas mensagens.
+      </p>
+    );
+  }
+  return (
+    <>
+      {contatos.length > 0 && (
+        <>
+          <p className={titulo}>Contatos</p>
+          <ul>
+            {contatos.map((c) => (
+              <LinhaConversa key={c.id} conversa={c} ativa={c.id === conversaId} mostrarNumero={mostrarNumero} outros={outrosNumeros.get(c.id) || 0}
+                numero={numeroPorInstancia.get(c.instance_id)} onClick={() => onAbrir(c)} />
+            ))}
+          </ul>
+        </>
+      )}
+      <p className={titulo}>Nas mensagens</p>
+      {termo.length < 3 ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">Digite 3 letras ou mais para procurar nas mensagens.</p>
+      ) : carregandoMensagens ? (
+        <div className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Procurando nas mensagens…</div>
+      ) : achados.length === 0 ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">Nenhuma mensagem com “{termo}”.</p>
+      ) : (
+        <ul>
+          {achados.map((a) => {
+            const nome = nomeConversa(a.conversa);
+            const numero = numeroPorInstancia.get(a.conversa.instance_id);
+            return (
+              <li key={a.conversa.id}>
+                <button type="button" onClick={() => onAbrir(a.conversa)}
+                  className={cn("flex w-full items-start gap-3 border-b px-3 py-2.5 text-left transition-colors hover:bg-muted/50", a.conversa.id === conversaId && "bg-muted")}>
+                  <Avatar nome={nome} foto={a.conversa.contact?.profile_picture_url} className="mt-0.5 h-9 w-9" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="truncate text-sm font-medium">{nome}</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{horaLista(a.sent_at)}</span>
+                    </span>
+                    <span className="line-clamp-2 break-words text-xs text-muted-foreground">
+                      <span className="font-medium">{a.from_me ? "GSS: " : "Médico: "}</span>
+                      <TrechoAchado texto={a.texto} termo={termo} />
+                    </span>
+                    {mostrarNumero && numero && <span className="block truncate text-[11px] text-muted-foreground">{rotuloNumero(numero)} · {fone(numero.phone_e164)}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 

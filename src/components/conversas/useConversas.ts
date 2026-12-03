@@ -138,6 +138,33 @@ export function useListaConversas(instanceIds: string[], filtro: FiltroConversa,
   });
 }
 
+export type AchadoMensagem = { conversa: ConversaItem; texto: string; sent_at: string; from_me: boolean };
+
+// Busca por palavra dentro das mensagens (Ramone, 03/12): a mensagem mais recente com o termo, uma por conversa.
+// supabase/migrations/20261203090000_conversas_busca_texto.sql (índice trigram; ~60 ms em 300 mil mensagens).
+export function useBuscaNasMensagens(instanceIds: string[], busca: string) {
+  const termo = busca.trim();
+  return useQuery({
+    queryKey: ["conversas-busca-texto", instanceIds.join(","), termo],
+    enabled: instanceIds.length > 0 && termo.length >= 3,
+    queryFn: async (): Promise<AchadoMensagem[]> => {
+      const { data, error } = await rpc("conversas_busca_texto", { p_instance_ids: instanceIds, p_termo: termo });
+      if (error) throw error;
+      const achados = (data || []) as { conversation_id: string; texto: string; sent_at: string; from_me: boolean }[];
+      if (achados.length === 0) return [];
+      const { data: convs, error: erroConvs } = await supabase.from("sigzap_conversations")
+        .select("id, instance_id, lead_id, last_message_text, last_message_at, unread_count, assigned_user_id, service_window_expires_at, contact:sigzap_contacts(contact_name, contact_phone, profile_picture_url), lead:leads(nome)")
+        .in("id", achados.map((a) => a.conversation_id));
+      if (erroConvs) throw erroConvs;
+      const porId = new Map(((convs || []) as unknown as ConversaItem[]).map((c) => [c.id, c]));
+      return achados.flatMap((a) => {
+        const conversa = porId.get(a.conversation_id);
+        return conversa ? [{ conversa, texto: a.texto, sent_at: a.sent_at, from_me: a.from_me }] : [];
+      });
+    },
+  });
+}
+
 export function useMensagens(conversaId: string | null) {
   return useInfiniteQuery({
     queryKey: ["conversas-mensagens", conversaId],
