@@ -16,7 +16,9 @@
       "nome": "plantoes_hoje",
       "pergunta": "Quantos plantões temos hoje?",
       "ferramenta": "escalas_hospitais",
-      "argumentos": { "data_inicio": "{hoje}" },
+      "argumentos": {
+        "data_inicio": "{hoje}"
+      },
       "paridade": {
         "plantoes": "select count(*) from drescala_escala_v where data = '{hoje}'",
         "descobertos": "select count(*) from drescala_escala_v where furo and data = '{hoje}'"
@@ -35,7 +37,10 @@
       "nome": "hospital_amanha",
       "pergunta": "Como está a escala do CEPON amanhã?",
       "ferramenta": "escalas_do_hospital",
-      "argumentos": { "hospital": "cepon", "data_inicio": "{amanha}" },
+      "argumentos": {
+        "hospital": "cepon",
+        "data_inicio": "{amanha}"
+      },
       "paridade": {
         "plantoes": "select count(*) from drescala_escala_v where data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%cepon%')",
         "descobertos": "select count(*) from drescala_escala_v where furo and data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%cepon%')"
@@ -45,7 +50,11 @@
       "nome": "medico_amanha",
       "pergunta": "Quais plantões dos médicos com 'Silva' no nome amanhã?",
       "ferramenta": "quem_esta_escalado",
-      "argumentos": { "profissional": "silva", "data_inicio": "{amanha}", "data_fim": "{amanha}" },
+      "argumentos": {
+        "profissional": "silva",
+        "data_inicio": "{amanha}",
+        "data_fim": "{amanha}"
+      },
       "paridade": {
         "plantoes": "select count(*) from drescala_escala_v where data = '{amanha}' and profissional_nome ilike '%silva%'"
       }
@@ -54,7 +63,9 @@
       "nome": "de_plantao_10h",
       "pergunta": "Quem está de plantão hoje às 10h?",
       "ferramenta": "quem_esta_escalado",
-      "argumentos": { "quando": "{hoje}T10:00" },
+      "argumentos": {
+        "quando": "{hoje}T10:00"
+      },
       "paridade": {
         "medicos": "select count(*) from drescala_escala_v where not furo and data between '{hoje}'::date - 1 and '{hoje}' and inicio <= '{hoje}T10:00-03:00' and fim > '{hoje}T10:00-03:00'",
         "descobertos": "select count(*) from drescala_escala_v where furo and data between '{hoje}'::date - 1 and '{hoje}' and inicio <= '{hoje}T10:00-03:00' and fim > '{hoje}T10:00-03:00'"
@@ -64,13 +75,34 @@
       "nome": "hospital_ambiguo",
       "pergunta": "Escala do hospital 'hospital' amanhã (nome ambíguo: tem que pedir para escolher, sempre igual).",
       "ferramenta": "escalas_do_hospital",
-      "argumentos": { "hospital": "hospital", "data_inicio": "{amanha}" }
+      "argumentos": {
+        "hospital": "hospital",
+        "data_inicio": "{amanha}"
+      }
     },
     {
       "nome": "guia",
       "pergunta": "Guia do domínio (o texto que o agente lê tem que ser o mesmo para todos).",
       "ferramenta": "sigma_guia",
-      "argumentos": { "dominio": "escalas" }
+      "argumentos": {
+        "dominio": "escalas"
+      }
+    },
+    {
+      "nome": "imagem_marieta_outubro",
+      "pergunta": "Me manda a imagem da escala do Sobreaviso Ultrassom do Marieta de outubro de 2026 (Ramone e Heron, 03/12).",
+      "ferramenta": "escalas_imagem",
+      "argumentos": {
+        "hospital": "marieta",
+        "mes": "2026-10",
+        "setor": "sobreaviso ultrassom"
+      },
+      "paridade": {
+        "plantoes": "select count(*) from drescala_escala_v where hospital ilike '%marieta%' and setor ilike '%sobreaviso ultrassom%' and data between '2026-10-01' and '2026-10-31'",
+        "descobertos": "select count(*) from drescala_escala_v where furo and hospital ilike '%marieta%' and setor ilike '%sobreaviso ultrassom%' and data between '2026-10-01' and '2026-10-31'"
+      },
+      "texto_ao_vivo": true,
+      "nota": "O link assinado de download muda a cada chamada; o hash (o fato) é o que tem de ser igual."
     }
   ]
 }

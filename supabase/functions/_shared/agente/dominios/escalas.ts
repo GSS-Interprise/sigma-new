@@ -7,6 +7,8 @@ import {
   periodoValido, type Plantao, resolverBusca, resumoPorHospital, somaDias,
 } from "../../escalas.ts";
 import { ErroFerramenta } from "../tipos.ts";
+import { fimDoMes, lerMes, nomeMes, pngDeSvg, svgEscala } from "../escala_imagem.ts";
+import { semAcento } from "../tempo.ts";
 
 const COLS = "id,data,inicio,fim,local_id,hospital,setor,profissional_nome,profissional_crm,situacao,tipo,furo";
 const LIMITE_LINHAS = 400;
@@ -198,10 +200,92 @@ async function quemEstaEscalado(ctx: Ctx, a: Record<string, unknown>): Promise<R
   };
 }
 
+// ---- imagem da escala (Heron, 03/12/2026: "o Claude gerar a foto da escala") --------------------------------
+
+const BUCKET = "agente-imagens";
+const MAX_SETORES_IMAGEM = 6;
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function escalasImagem(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const hoje = hojeBR(ctx.agora);
+  let mes: string;
+  try { mes = lerMes(a.mes, hoje); } catch (e) { throw new ErroFerramenta((e as Error).message); }
+  const ini = `${mes}-01`, fim = fimDoMes(mes);
+  const fonte = await frescor(ctx);
+  const h = await resolverHospital(ctx, a.hospital);
+  if (!h.ids) throw new ErroFerramenta("informe o hospital");
+  if (h.aviso) return aviso(h.aviso, fonte);
+  // "marieta" casa com o hospital e com "MARIETA - ELETIVOS": com o setor dito, fica o único que tem esse setor no mês.
+  if (h.ids.length > 1 && String(a.setor ?? "").trim()) {
+    const { data, error } = await ctx.svc.from("drescala_escala_v").select("local_id,setor").in("local_id", h.ids)
+      .gte("data", ini).lte("data", fim).order("id").limit(5000);
+    if (error) throw error;
+    const q = semAcento(String(a.setor));
+    const com = [...new Set((data || []).filter((r: { setor: string | null }) => semAcento(r.setor ?? "").includes(q)).map((r: { local_id: number }) => r.local_id))];
+    if (com.length === 1) h.ids = com as number[];
+  }
+  if (h.ids.length > 1) {
+    const nomes = (await locais(ctx)).filter((l) => h.ids!.includes(l.id)).map((l) => l.nome);
+    return aviso(`"${a.hospital}" casa com ${nomes.length} hospitais; a imagem é de um só. Qual? ${nomes.join("; ")}`, fonte);
+  }
+  // Paginado: um hospital grande passa de 1000 plantões no mês (o PostgREST corta em 1000).
+  const rows: Plantao[] = [];
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await ctx.svc.from("drescala_escala_v").select(COLS).eq("local_id", h.ids[0])
+      .gte("data", ini).lte("data", fim).order("setor").order("data").order("inicio").order("id").range(de, de + 999);
+    if (error) throw error;
+    rows.push(...((data || []) as Plantao[]));
+    if ((data || []).length < 1000) break;
+  }
+  const hospital = rows[0]?.hospital ?? (await locais(ctx)).find((l) => l.id === h.ids![0])?.nome ?? "Hospital";
+  if (!rows.length) {
+    return { resumo: `Nenhum plantão no Dr. Escala para ${hospital} em ${nomeMes(mes)}: não há escala para desenhar.`, dados: { local: h.ids[0], mes, plantoes: [] }, totais: { plantoes: 0 }, fonte };
+  }
+  const todos = [...new Set(rows.map((r) => r.setor ?? "Sem setor"))];
+  let setores = todos;
+  if (String(a.setor ?? "").trim()) {
+    const q = semAcento(String(a.setor));
+    setores = todos.filter((s) => semAcento(s).includes(q));
+    if (!setores.length) return aviso(`Nenhum setor de ${hospital} em ${nomeMes(mes)} casa com "${a.setor}". Setores: ${todos.join("; ")}`, fonte);
+  }
+  if (setores.length > MAX_SETORES_IMAGEM) {
+    return aviso(`${hospital} tem ${setores.length} setores em ${nomeMes(mes)}; a imagem leva até ${MAX_SETORES_IMAGEM}. Qual setor? ${setores.join("; ")}`, fonte);
+  }
+  const escolhidos = rows.filter((r) => setores.includes(r.setor ?? "Sem setor"));
+  const furos = escolhidos.filter((r) => r.furo).length;
+  const svg = svgEscala({
+    hospital, mes,
+    setores: setores.map((nome) => ({ nome, plantoes: escolhidos.filter((r) => (r.setor ?? "Sem setor") === nome) })),
+    rodape: `Fonte: Dr. Escala · sincronizado em ${fonte.atualizado_em ? momentoBR(new Date(fonte.atualizado_em)) : "?"} · Sigma GSS`,
+  });
+  const png = await pngDeSvg(svg);
+  // Link para baixar e mandar no WhatsApp: o bloco de imagem do MCP o Claude vê, mas nem todo app deixa salvar.
+  const caminho = `escalas/${mes}/${h.ids[0]}-${crypto.randomUUID()}.png`;
+  let link = "";
+  const up = await ctx.svc.storage.from(BUCKET).upload(caminho, png, { contentType: "image/png" });
+  if (!up.error) {
+    const { data: assinado } = await ctx.svc.storage.from(BUCKET).createSignedUrl(caminho, 7 * 24 * 3600);
+    link = assinado?.signedUrl ?? "";
+  }
+  return {
+    resumo: `**Imagem da escala** — ${hospital}${setores.length < todos.length ? ` · ${setores.join(", ")}` : ""}, ${nomeMes(mes)}: ${escolhidos.length} plantões, ${furos} sem médico.`,
+    corpo: link ? `\n\n[Baixar a imagem (PNG)](${link}) — o link vale 7 dias.` : "\n\n(A imagem vai junto nesta resposta; o link de download não pôde ser gerado agora.)",
+    dados: { local: h.ids[0], mes, setores, plantoes: fato(escolhidos) },
+    totais: { plantoes: escolhidos.length, descobertos: furos, setores: setores.length },
+    fonte,
+    imagem: { base64: base64(png), mime: "image/png" },
+  };
+}
+
 export const escalas: Dominio = {
   id: "escalas",
   titulo: "Escalas e plantões (Dr. Escala)",
-  versao: "1.1.0",
+  versao: "1.2.0",
   status: "ativo",
   resumo: "plantões dos hospitais que a GSS escala, plantões descobertos (furos), quem está de plantão e a agenda de um médico.",
   frescor,
@@ -221,11 +305,13 @@ export const escalas: Dominio = {
       { pergunta: "Quais plantões estão descobertos", ferramenta: "plantoes_descobertos", observacao: "padrão de hoje a 7 dias; até 62 dias" },
       { pergunta: "Quem está de plantão agora / num horário", ferramenta: "quem_esta_escalado", observacao: "sem 'profissional'" },
       { pergunta: "Quais plantões o médico X tem", ferramenta: "quem_esta_escalado", observacao: "com 'profissional' (nome ou CRM)" },
+      { pergunta: "Imagem / foto / print da escala do hospital X no mês Y (para mandar no WhatsApp)", ferramenta: "escalas_imagem", observacao: "um hospital por vez; setor opcional; até 6 setores numa imagem" },
     ],
     regras: [
       "Hospital pode ser pedido por sigla ou parte do nome (\"hro\", \"gaspar\", \"cepon\"). Se a ferramenta disser que casa com vários, pergunte qual.",
       "Diga sempre a hora da última sincronização quando falar da situação atual: o Dr. Escala pode ter mudado depois dela.",
       "Totais (plantões, descobertos, médicos) já vêm contados no resumo: repita-os, não reconte a lista.",
+      "Pediram a escala em imagem: chame escalas_imagem e entregue o link de download que vem na resposta (é o arquivo para mandar no WhatsApp). Não redesenhe a escala em texto nem em artefato.",
     ],
     limites: [
       "Não tem valor de plantão nem pagamento ao médico (isso é do financeiro).",
@@ -292,6 +378,21 @@ export const escalas: Dominio = {
         },
       },
       executar: quemEstaEscalado,
+    },
+    {
+      nome: "escalas_imagem",
+      titulo: "Imagem da escala do mês",
+      descricao: "Gera a imagem (PNG) da escala mensal de um hospital: um calendário por setor, com o médico de cada plantão e os plantões sem médico em vermelho, igual à escala mensal do Dr. Escala. Devolve a imagem e um link para baixar e mandar no WhatsApp.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          hospital: { type: "string", description: "Nome, parte do nome, cidade ou sigla do hospital (um só)" },
+          mes: { type: "string", description: "AAAA-MM, MM/AAAA, nome do mês ('outubro'), 'este mês' ou 'próximo mês' (padrão: este mês)" },
+          setor: { type: "string", description: "Parte do nome do setor (opcional; sem setor vão todos, até 6)" },
+        },
+        required: ["hospital"],
+      },
+      executar: escalasImagem,
     },
   ],
   prompts: [

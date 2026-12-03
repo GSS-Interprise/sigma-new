@@ -24,6 +24,8 @@ export type Resultado = {
   totais?: Record<string, number | string | null>;
   cortado?: { mostrados: number; dica: string };
   fonte: Fonte;
+  /** Imagem que vai junto no MCP como bloco de imagem (PNG em base64). Fica fora do hash: o fato está em `dados`. */
+  imagem?: { base64: string; mime: string };
 };
 
 /** Erro que o usuário entende (argumento inválido, nome não achado). Volta ao Claude como isError para ele corrigir. */
