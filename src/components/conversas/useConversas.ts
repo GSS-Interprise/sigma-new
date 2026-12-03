@@ -60,7 +60,9 @@ export type ModeloConversa = {
   category: string | null;
 };
 
-export type FiltroConversa = "precisa_resposta" | "sem_resposta" | "nao_lidas" | "todas" | "minhas" | "sem_dono";
+export type FiltroConversa = "precisa_resposta" | "sem_resposta" | "nao_lidas" | "todas";
+/** De quem é a conversa (03/12): combina com a situação, em vez de ser mais um filtro que exclui os outros. */
+export type DonoConversa = "todos" | "minhas" | "sem_dono";
 
 const PAGINA = 60;
 const rpc = (nome: string, args?: Record<string, unknown>) => (supabase as any).rpc(nome, args);
@@ -77,9 +79,9 @@ export function useNumerosConversa() {
   });
 }
 
-export function useListaConversas(instanceIds: string[], filtro: FiltroConversa, busca: string, userId: string | null) {
+export function useListaConversas(instanceIds: string[], filtro: FiltroConversa, busca: string, userId: string | null, dono: DonoConversa = "todos") {
   return useInfiniteQuery({
-    queryKey: ["conversas-lista", instanceIds.join(","), filtro, busca, userId],
+    queryKey: ["conversas-lista", instanceIds.join(","), filtro, busca, userId, dono],
     enabled: instanceIds.length > 0,
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
@@ -113,9 +115,10 @@ export function useListaConversas(instanceIds: string[], filtro: FiltroConversa,
       // (supabase/migrations/20261201220000_conversas_sem_resposta_transcricao.sql).
       if (filtro === "precisa_resposta" || filtro === "sem_resposta") {
         const funcao = filtro === "sem_resposta" ? "conversas_sem_resposta" : "conversas_precisa_resposta";
-        const { data, error } = await rpc(funcao, { p_instance_ids: instanceIds, p_contact_ids: contatoIds })
-          .select(colunas)
-          .range(Number(pageParam), Number(pageParam) + PAGINA - 1);
+        let r = rpc(funcao, { p_instance_ids: instanceIds, p_contact_ids: contatoIds }).select(colunas);
+        if (dono === "minhas" && userId) r = r.eq("assigned_user_id", userId);
+        if (dono === "sem_dono") r = r.is("assigned_user_id", null);
+        const { data, error } = await r.range(Number(pageParam), Number(pageParam) + PAGINA - 1);
         if (error) throw error;
         return (data || []) as unknown as ConversaItem[];
       }
@@ -128,8 +131,8 @@ export function useListaConversas(instanceIds: string[], filtro: FiltroConversa,
         .range(Number(pageParam), Number(pageParam) + PAGINA - 1);
       if (contatoIds) q = q.in("contact_id", contatoIds);
       if (filtro === "nao_lidas") q = q.gt("unread_count", 0);
-      if (filtro === "minhas" && userId) q = q.eq("assigned_user_id", userId);
-      if (filtro === "sem_dono") q = q.is("assigned_user_id", null);
+      if (dono === "minhas" && userId) q = q.eq("assigned_user_id", userId);
+      if (dono === "sem_dono") q = q.is("assigned_user_id", null);
       const { data, error } = await q;
       if (error) throw error;
       return (data || []) as unknown as ConversaItem[];

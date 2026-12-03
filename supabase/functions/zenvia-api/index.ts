@@ -2,6 +2,7 @@
 //   { acao: "get", caminho: "/v2/..." }            — leitura (para descobrir envios/lotes e relatórios)
 //   { acao: "reativar_webhooks" }                   — volta as assinaturas (webhooks) degradadas para ACTIVE
 //   { acao: "assinar_saida" }                       — assina MESSAGE OUT (texto do que a Zenvia enviou)
+//   { acao: "sincronizar_modelos" }                 — guarda o texto dos modelos em zenvia_modelos
 // O token fica no secret ZENVIA_API_TOKEN e nunca sai daqui.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -62,6 +63,21 @@ Deno.serve(async (req) => {
     }) });
     const c = r.corpo as Record<string, any>;
     return json({ ok: r.status < 300, status_http: r.status, id: c?.id ?? null, status: c?.status ?? c });
+  }
+  if (b.acao === "sincronizar_modelos") {
+    // Texto dos modelos (03/12/2026): o MESSAGE OUT de disparo traz só templateId + fields; zenvia_texto_enviado monta
+    // a mensagem com o corpo guardado em zenvia_modelos. Roda todo dia pelo cron zenvia-sincronizar-modelos.
+    const lista = await zenvia("/v2/templates");
+    const modelos = Array.isArray(lista.corpo) ? lista.corpo as Array<Record<string, any>> : [];
+    const linhas = modelos
+      .map((m) => ({ template_id: String(m.id), nome: m.name ?? null, corpo: String(m.components?.body?.text ?? m.text ?? "").trim() }))
+      .filter((m) => m.template_id && m.corpo);
+    if (!linhas.length) return json({ ok: false, error: "sem_modelos", status_http: lista.status }, 502);
+    const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+    const { error } = await sb.from("zenvia_modelos")
+      .upsert(linhas.map((l) => ({ ...l, atualizado_em: new Date().toISOString() })), { onConflict: "template_id" });
+    if (error) return json({ ok: false, error: error.message }, 500);
+    return json({ ok: true, modelos: linhas.length });
   }
   return json({ ok: false, error: "acao" }, 400);
 });

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { motivoLegivel, nomeModelo, nomeProprio, trechoModelo } from "@/lib/textoDono";
 import {
   PASSO_ROTULO, registrarEnvioSugestao, useBuscaNasMensagens, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
-  type AchadoMensagem, type ConversaItem, type FiltroConversa, type Mensagem, type ModeloConversa, type NumeroConversa, type SugestaoResposta,
+  type AchadoMensagem, type ConversaItem, type DonoConversa, type FiltroConversa, type Mensagem, type ModeloConversa, type NumeroConversa, type SugestaoResposta,
 } from "@/components/conversas/useConversas";
 
 /**
@@ -28,12 +28,17 @@ import {
  * barra de números (todos ou um) e os filtros. Fora da janela de 24 h a Meta só aceita modelo aprovado.
  */
 
-const FILTROS: { valor: FiltroConversa; rotulo: string }[] = [
-  { valor: "precisa_resposta", rotulo: "Precisa de resposta" },
+// Raul (03/12): os 6 filtros quebravam em duas linhas e "Precisa de resposta" x "Sem resposta" confundia. A situação
+// fica numa linha só (um botão por situação, com a explicação no title) e "de quem" vira um seletor que combina com ela.
+const FILTROS: { valor: FiltroConversa; rotulo: string; dica: string }[] = [
+  { valor: "precisa_resposta", rotulo: "Aguardando", dica: "A última mensagem é do médico: ele espera a GSS responder" },
   // Heron (01/12): médico que respondeu e nunca teve retorno, como a Ana Paula (18 dias sem resposta ao "pode mandar").
-  { valor: "sem_resposta", rotulo: "Sem resposta" },
-  { valor: "nao_lidas", rotulo: "Não lidas" },
-  { valor: "todas", rotulo: "Todas" },
+  { valor: "sem_resposta", rotulo: "Sem retorno", dica: "O médico escreveu e ninguém da GSS respondeu nenhuma vez (30 dias)" },
+  { valor: "nao_lidas", rotulo: "Não lidas", dica: "Conversas com mensagem que ninguém abriu" },
+  { valor: "todas", rotulo: "Todas", dica: "Todas as conversas, da mais recente para a mais antiga" },
+];
+const DONOS: { valor: DonoConversa; rotulo: string }[] = [
+  { valor: "todos", rotulo: "De todos" },
   { valor: "minhas", rotulo: "Minhas" },
   { valor: "sem_dono", rotulo: "Sem dono" },
 ];
@@ -110,6 +115,7 @@ export default function Conversas() {
   const qc = useQueryClient();
   const [numeroSel, setNumeroSel] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<FiltroConversa>("precisa_resposta");
+  const [dono, setDono] = useState<DonoConversa>("todos");
   const [busca, setBusca] = useState("");
   const [buscaAplicada, setBuscaAplicada] = useState("");
   const [params] = useSearchParams();
@@ -138,7 +144,7 @@ export default function Conversas() {
     () => (numeroSel ? [numeroSel] : (buscando ? todosNumeros : numeros).map((n) => n.instance_id)),
     [numeroSel, numeros, todosNumeros, buscando],
   );
-  const lista = useListaConversas(instanceIds, filtroEfetivo, buscaAplicada, user?.id || null);
+  const lista = useListaConversas(instanceIds, filtroEfetivo, buscaAplicada, user?.id || null, buscando ? "todos" : dono);
   const nasMensagens = useBuscaNasMensagens(buscando ? instanceIds : [], buscaAplicada);
   // Um médico, uma linha (Heron, 01/12): o mesmo telefone em vários números da GSS aparece uma vez só, na conversa
   // mais recente; ao abrir, a linha do tempo junta todos os números (conversa_unificada).
@@ -200,7 +206,7 @@ export default function Conversas() {
         </div>
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="flex items-center gap-1 px-4 pt-2.5">
           <div className="flex items-center gap-1" role="tablist" aria-label="Tipo de número">
           {GRUPOS.map((g) => (
@@ -222,9 +228,16 @@ export default function Conversas() {
         <div className="grid min-h-0 flex-1 grid-cols-[320px_minmax(0,1fr)] border-t xl:grid-cols-[380px_minmax(0,1fr)]">
           <aside className="flex min-h-0 flex-col border-r bg-background">
             <div className="space-y-2 border-b p-3">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
+              <div className="flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar nome, telefone ou palavra" aria-label="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
+                </div>
+                <select value={dono} onChange={(e) => setDono(e.target.value as DonoConversa)} aria-label="De quem é a conversa"
+                  disabled={buscando} title={buscando ? "A busca procura em todas as conversas" : "De quem é a conversa"}
+                  className="h-9 shrink-0 rounded-md border bg-background px-2 text-xs font-medium disabled:opacity-50">
+                  {DONOS.map((d) => <option key={d.valor} value={d.valor}>{d.rotulo}</option>)}
+                </select>
               </div>
               {buscando && (
                 <p className="text-xs text-muted-foreground">
@@ -232,11 +245,12 @@ export default function Conversas() {
                   {numeroSel && <button type="button" onClick={() => setNumeroSel(null)} className="ml-1 font-medium text-primary hover:underline">Buscar em todos</button>}
                 </p>
               )}
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-4 gap-0.5 rounded-md bg-muted p-0.5" role="tablist" aria-label="Situação da conversa">
                 {FILTROS.map((f) => (
-                  <button key={f.valor} type="button" onClick={() => { setFiltro(f.valor); setBusca(""); setBuscaAplicada(""); }}
-                    className={cn("rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                      filtroEfetivo === f.valor ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground hover:bg-muted/70")}>
+                  <button key={f.valor} type="button" role="tab" aria-selected={filtroEfetivo === f.valor} title={f.dica}
+                    onClick={() => { setFiltro(f.valor); setBusca(""); setBuscaAplicada(""); }}
+                    className={cn("truncate rounded px-1 py-1.5 text-xs font-medium transition-colors",
+                      filtroEfetivo === f.valor ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                     {f.rotulo}
                   </button>
                 ))}
@@ -251,7 +265,8 @@ export default function Conversas() {
                   numeroPorInstancia={numeroPorInstancia} onAbrir={abrir} />
               ) : conversas.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
-                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem retorno nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {dono !== "todos" && <button type="button" onClick={() => setDono("todos")} className="mt-1 block w-full font-medium text-primary hover:underline">Ver as de todos</button>}
                 </p>
               ) : (
                 <ul>
@@ -556,7 +571,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     },
     staleTime: 600_000,
   });
-  const fimRef = useRef<HTMLDivElement | null>(null);
+  const rolagemRef = useRef<HTMLDivElement | null>(null);
   const [texto, setTexto] = useState("");
   const caixaRef = useRef<HTMLTextAreaElement | null>(null);
   // Sugestão que está na caixa: no envio, a medição compara o texto enviado com o sugerido (conversa_sugestoes).
@@ -628,11 +643,26 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
       return c ? { nome: c.nome, manual: c.tipo_envio === "manual" } : null;
     },
   });
-  // Quem da GSS falou por último com ele: a pessoa (pelo Sigma), o Claude, o celular do número ou a IA/campanha.
+  // Campanha da Zenvia (03/12): as campanhas de lá não estão em campanha_leads; vêm do último disparo para o médico.
+  const { data: campanhaZenvia } = useQuery({
+    queryKey: ["conversa-campanha-zenvia", conversa.lead_id],
+    enabled: ehZenvia && !!conversa.lead_id,
+    staleTime: 300_000,
+    queryFn: async () => {
+      // zenvia_disparos é view (sem chave estrangeira para embutir a especialidade): duas leituras
+      const { data } = await (supabase as any).from("zenvia_disparos").select("especialidade_id")
+        .eq("lead_id", conversa.lead_id).order("primeiro_em", { ascending: false }).order("message_id").limit(1).maybeSingle();
+      if (!data?.especialidade_id) return null;
+      const { data: esp } = await supabase.from("especialidades").select("nome").eq("id", data.especialidade_id).maybeSingle();
+      return (esp?.nome as string | undefined) ?? null;
+    },
+  });
+  // Quem da GSS falou por último com ele: a pessoa (pelo Sigma), o Claude, o celular do número, a Zenvia ou a IA/campanha.
   const ultimaNossa = [...mensagens].reverse().find((m) => m.from_me);
   const quemFalou = !ultimaNossa ? null
     : ultimaNossa.sent_by_user_id ? `${ultimaNossa.origem === "claude_mcp" ? "Claude de " : ""}${autores?.get(ultimaNossa.sent_by_user_id)?.split(" ")[0] || "alguém da equipe"}`
     : ultimaNossa.origem === "celular" ? "celular do número"
+    : ultimaNossa.numero_nome === "Zenvia" ? "Zenvia"
     : campanhaConversa?.manual ? "disparo da campanha" : "IA da campanha";
 
   const ultimoId = mensagens[mensagens.length - 1]?.id;
@@ -690,7 +720,9 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversa.id, ultimaMsg?.id, msgs.isLoading, janelaAberta, modelos.length, modeloRetomada?.template_id, sugestaoLiberada, ehZenvia]);
   useEffect(() => {
-    fimRef.current?.scrollIntoView({ block: "end" });
+    // Só o painel de mensagens rola: scrollIntoView também rolava a página de lado (Raul, 03/12, tela cortada à esquerda).
+    const el = rolagemRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
   }, [ultimoId]);
 
   const posEnvio = async () => {
@@ -821,7 +853,9 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
             {numero && !ehZenvia && <span className="truncate">Número {fone(numero.phone_e164)}{(numero.responsavel_nome || numero.display_name) ? ` (${numero.responsavel_nome?.split(" ")[0] || numero.display_name})` : ""}</span>}
             {numero && ehZenvia && <span className="truncate">Número {fone(numero.phone_e164) || "da Zenvia"}</span>}
             {campanhaConversa && <span className="truncate">· Campanha {campanhaConversa.nome}{campanhaConversa.manual ? " (manual)" : ""}</span>}
-            {!campanhaConversa && !(conversa.lead_id && carregandoCampanha) && numero?.uso !== "financeiro" && (
+            {!campanhaConversa && ehZenvia && campanhaZenvia && <span className="truncate">· Campanha Zenvia · {campanhaZenvia}</span>}
+            {/* Vincular liga a uma campanha do Sigma; a conversa da Zenvia já nasce de uma campanha de lá */}
+            {!campanhaConversa && !ehZenvia && !(conversa.lead_id && carregandoCampanha) && numero?.uso !== "financeiro" && (
               <VincularCampanha conversaId={conversa.id} onVinculou={() => {
                 qc.invalidateQueries({ queryKey: ["conversa-campanha", conversa.id] });
                 qc.invalidateQueries({ queryKey: ["conversas-painel"] });
@@ -840,7 +874,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-[6%] py-4">
+      <div ref={rolagemRef} className="min-h-0 flex-1 overflow-y-auto px-[6%] py-4">
         {msgs.hasNextPage && (
           <div className="mb-3 text-center">
             <Button size="sm" variant="secondary" onClick={() => msgs.fetchNextPage()} disabled={msgs.isFetchingNextPage}>
@@ -873,7 +907,6 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
             </div>
           );
         })}
-        <div ref={fimRef} />
       </div>
 
       <footer className="border-t bg-[#f0f2f5] px-4 py-3 dark:bg-[#202c33]">
@@ -998,7 +1031,9 @@ function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; au
             <span className="not-italic font-medium">Transcrição: </span>{m.transcricao}
           </p>
         )}
-        {legenda && <p className="whitespace-pre-wrap break-words">{legenda}</p>}
+        {legenda && (/O texto exato não chegou ao Sigma\.$/.test(legenda)
+          ? <p className="whitespace-pre-wrap break-words italic text-[#54656f] dark:text-[#aebac1]">{legenda}</p>
+          : <p className="whitespace-pre-wrap break-words">{legenda}</p>)}
         {m.origem === "claude_mcp" ? (
           <p className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#667781] dark:text-[#8696a0]">
             <Sparkles className="h-3 w-3" /> Enviada pelo Claude de {(m.sent_by_user_id && autores?.get(m.sent_by_user_id)?.split(" ")[0]) || "alguém da equipe"}{pelo}
@@ -1007,7 +1042,8 @@ function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; au
           // Quem escreveu: a pessoa no Sigma, alguém no celular do número ou a IA/campanha (sem autor).
           <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">
             {m.sent_by_user_id ? `Enviada por ${autores?.get(m.sent_by_user_id)?.split(" ")[0] || "alguém da equipe"}`
-              : m.origem === "celular" ? "Enviada pelo celular do número" : "IA ou campanha"}{pelo}
+              : m.origem === "celular" ? "Enviada pelo celular do número"
+              : m.numero_nome === "Zenvia" ? "Enviada pela Zenvia" : "IA ou campanha"}{pelo}
           </p>
         )}
         {!m.from_me && pelo && <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">Recebida pelo {m.numero_nome || fone(m.numero)}</p>}
