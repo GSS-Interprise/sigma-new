@@ -130,7 +130,11 @@ export default function Conversas() {
     outros: todosNumeros.filter((n) => grupoDoNumero(n) === "outros").reduce((s, n) => s + Number(n.nao_lidas || 0), 0),
   }), [todosNumeros]);
   const instanceIds = useMemo(() => (numeroSel ? [numeroSel] : numeros.map((n) => n.instance_id)), [numeroSel, numeros]);
-  const lista = useListaConversas(instanceIds, filtro, buscaAplicada, user?.id || null);
+  // Ramone (03/12): buscar um médico procura em todas as conversas do número, não só no filtro ativo. Antes a busca
+  // ficava presa em "Precisa de resposta" (o padrão) e só achava quem estava esperando resposta.
+  const buscando = buscaAplicada.trim().length >= 2;
+  const filtroEfetivo: FiltroConversa = buscando ? "todas" : filtro;
+  const lista = useListaConversas(instanceIds, filtroEfetivo, buscaAplicada, user?.id || null);
   // Um médico, uma linha (Heron, 01/12): o mesmo telefone em vários números da GSS aparece uma vez só, na conversa
   // mais recente; ao abrir, a linha do tempo junta todos os números (conversa_unificada).
   const { conversas, outrosNumeros } = useMemo(() => {
@@ -214,9 +218,9 @@ export default function Conversas() {
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {FILTROS.map((f) => (
-                  <button key={f.valor} type="button" onClick={() => setFiltro(f.valor)}
+                  <button key={f.valor} type="button" onClick={() => { setFiltro(f.valor); setBusca(""); setBuscaAplicada(""); }}
                     className={cn("rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                      filtro === f.valor ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground hover:bg-muted/70")}>
+                      filtroEfetivo === f.valor ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground hover:bg-muted/70")}>
                     {f.rotulo}
                   </button>
                 ))}
@@ -227,7 +231,7 @@ export default function Conversas() {
                 <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando conversas…</div>
               ) : conversas.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
-                  {filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {buscando ? "Nenhuma conversa com esse nome ou telefone neste número." : filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
                 </p>
               ) : (
                 <ul>
