@@ -364,6 +364,54 @@ function ResultadoBusca({ contatos, achados, carregandoMensagens, termo, convers
   );
 }
 
+// Ramone (02/12): "não quero que ele comece nenhuma conversa sem estar em alguma campanha". A conversa sem campanha fica
+// marcada e liga o médico a uma campanha ativa (conversa_vincular_campanha: entra como conversa já assumida, sem disparo
+// nem IA da campanha). supabase/migrations/20261203150000_conversa_vincular_campanha.sql
+function VincularCampanha({ conversaId, onVinculou }: { conversaId: string; onVinculou: () => void }) {
+  const [aberto, setAberto] = useState(false);
+  const { data: campanhas = [], isLoading } = useQuery({
+    queryKey: ["campanhas-ativas-nomes"],
+    enabled: aberto,
+    staleTime: 300_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("campanhas").select("id, nome").eq("status", "ativa").order("nome").order("id");
+      if (error) throw error;
+      return (data || []) as { id: string; nome: string }[];
+    },
+  });
+  const vincular = useMutation({
+    mutationFn: async (campanhaId: string) => {
+      const { data, error } = await (supabase as any).rpc("conversa_vincular_campanha", { p_conversation_id: conversaId, p_campanha_id: campanhaId });
+      if (error) throw new Error(error.message);
+      return data as { campanha: string };
+    },
+    onSuccess: (r) => { toast.success(`Médico vinculado à campanha ${r.campanha.trim()}.`); setAberto(false); onVinculou(); },
+    onError: (e: Error) => toast.error(e.message || "Não deu para vincular."),
+  });
+  return (
+    <Popover open={aberto} onOpenChange={setAberto}>
+      <PopoverTrigger asChild>
+        <button type="button" className="shrink-0 rounded bg-amber-100 px-1.5 py-px text-[11px] font-medium text-amber-900 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200">
+          Sem campanha · Vincular
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-0">
+        <p className="border-b px-3 py-2 text-xs text-muted-foreground">Toda prospecção precisa de campanha. Escolha a campanha deste médico:</p>
+        <ul className="max-h-64 overflow-y-auto py-1">
+          {isLoading && <li className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando…</li>}
+          {!isLoading && campanhas.length === 0 && <li className="px-3 py-2 text-sm text-muted-foreground">Nenhuma campanha ativa.</li>}
+          {campanhas.map((c) => (
+            <li key={c.id}>
+              <button type="button" disabled={vincular.isPending} onClick={() => vincular.mutate(c.id)}
+                className="w-full truncate px-3 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50">{c.nome.trim()}</button>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 const rotuloNumero = (n: NumeroConversa) => (n.uso === "financeiro" ? "Financeiro" : n.responsavel_nome || n.display_name || "Sem responsável");
 const semAcento = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -567,7 +615,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sugestaoInicialRow.data, modelos]);
   // Campanha deste médico (a da conversa; sem ela, a mais recente) para o cabeçalho: de onde veio o contato.
-  const { data: campanhaConversa } = useQuery({
+  const { data: campanhaConversa, isLoading: carregandoCampanha } = useQuery({
     queryKey: ["conversa-campanha", conversa.id, conversa.lead_id],
     enabled: !!conversa.lead_id,
     staleTime: 300_000,
@@ -773,6 +821,12 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
             {numero && !ehZenvia && <span className="truncate">Número {fone(numero.phone_e164)}{(numero.responsavel_nome || numero.display_name) ? ` (${numero.responsavel_nome?.split(" ")[0] || numero.display_name})` : ""}</span>}
             {numero && ehZenvia && <span className="truncate">Número {fone(numero.phone_e164) || "da Zenvia"}</span>}
             {campanhaConversa && <span className="truncate">· Campanha {campanhaConversa.nome}{campanhaConversa.manual ? " (manual)" : ""}</span>}
+            {!campanhaConversa && !(conversa.lead_id && carregandoCampanha) && numero?.uso !== "financeiro" && (
+              <VincularCampanha conversaId={conversa.id} onVinculou={() => {
+                qc.invalidateQueries({ queryKey: ["conversa-campanha", conversa.id] });
+                qc.invalidateQueries({ queryKey: ["conversas-painel"] });
+              }} />
+            )}
             {quemFalou && <span className="truncate">· Última nossa: {quemFalou}</span>}
           </p>
           {qtdNumeros > 1 && <p className="truncate text-xs font-medium text-foreground">Histórico de {qtdNumeros} números da GSS juntos</p>}

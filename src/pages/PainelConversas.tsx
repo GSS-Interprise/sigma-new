@@ -40,10 +40,11 @@ const COLUNAS: { id: Coluna; titulo: string; sub: string; icone: typeof Bot; cor
   { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa, ou a IA encerrou", icone: UserCheck, cor: "border-t-emerald-600" },
 ];
 
-type Filtro = "todas" | "urgentes" | "esperando" | "24h" | "48h" | "7d";
+type Filtro = "todas" | "urgentes" | "esperando" | "24h" | "48h" | "7d" | "sem_campanha";
 const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: "todas", rotulo: "Todas" }, { id: "urgentes", rotulo: "Urgentes" }, { id: "esperando", rotulo: "Esperando resposta" },
   { id: "24h", rotulo: "Parados 24 h" }, { id: "48h", rotulo: "Parados 48 h" }, { id: "7d", rotulo: "Parados +7 dias" },
+  { id: "sem_campanha", rotulo: "Sem campanha" },
 ];
 
 const RESULTADO: Record<string, string> = {
@@ -84,6 +85,9 @@ function useEntendimentos(ids: string[]) {
   });
 }
 
+// Ramone (02/12): toda prospecção precisa de campanha. Médico do quadro não entra em campanha (conversa normal).
+// A Zenvia não tem campanha no Sigma: a marca só aparece nos números do Sigma; o filtro mostra os dois.
+const semCampanha = (c: Conversa) => !c.campanha && c.assumido_por !== "Médico do quadro";
 const quente = (c: Conversa) => !c.assumido_por && (c.etapa_lead === "quente" || c.resultado === "interessado");
 const colunaDe = (c: Conversa): Coluna => (quente(c) ? "quente" : c.ia_atuando ? "ia" : c.esperando_desde ? "esperando" : "contato");
 
@@ -156,6 +160,7 @@ export default function PainelConversas() {
       if (filtro === "24h") return !!c.esperando_desde && m >= 24 * 60;
       if (filtro === "48h") return !!c.esperando_desde && m >= 48 * 60;
       if (filtro === "7d") return !!c.esperando_desde && m >= 7 * 24 * 60;
+      if (filtro === "sem_campanha") return semCampanha(c);
       return true;
     });
   }, [todas, filtro, fonte, dono, busca, agora]);
@@ -297,6 +302,7 @@ function Cartao({ c, agora, urgente, quente, dono, ent }: { c: Conversa; agora: 
       <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         {urgente && <span className="rounded-full bg-red-600 px-2 py-0.5 font-medium text-white">Urgente</span>}
         {quente && <span className="rounded-full bg-orange-100 px-2 py-0.5 font-medium text-orange-800">Quente</span>}
+        {c.fonte === "sigma" && semCampanha(c) && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-900 ring-1 ring-amber-200">Sem campanha</span>}
         {devendo && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">{devendo} deve a resposta</span>}
         {situacao(c) && <span className="rounded-full bg-muted px-2 py-0.5 font-medium">{c.assumido_por}</span>}
         {c.resultado && !quente && !encerrada(c) && <span className="rounded-full bg-muted px-2 py-0.5">{RESULTADO[c.resultado] ?? c.resultado}</span>}
