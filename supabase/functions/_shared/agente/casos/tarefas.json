@@ -1,0 +1,21 @@
+{
+  "dominio": "tarefas",
+  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). As tarefas são do dono do token da bateria (o admin): a paridade acha esse usuário pelo token 'bateria-consistencia' ainda ativo. Só leitura: a bateria não cria nem conclui tarefa.",
+  "casos": [
+    {
+      "nome": "minhas_abertas",
+      "pergunta": "O que eu tenho para fazer?",
+      "ferramenta": "tarefas_minhas",
+      "argumentos": {},
+      "paridade": {
+        "abertas": "select count(*) from worklist_tarefas where modulo = 'demandas' and deleted_at is null and status <> 'concluida' and responsavel_id = (select user_id from mcp_tokens where nome = 'bateria-consistencia' and revogado_em is null order by criado_em desc limit 1)"
+      }
+    },
+    {
+      "nome": "guia",
+      "pergunta": "Guia do domínio tarefas.",
+      "ferramenta": "sigma_guia",
+      "argumentos": { "dominio": "tarefas" }
+    }
+  ]
+}
