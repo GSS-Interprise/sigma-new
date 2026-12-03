@@ -3,6 +3,8 @@
 // Testes: assistente_test.ts.
 import type { AcessoDominio } from "./agente/protocolo.ts";
 import { guiaTexto, PROTOCOLO_VERSAO } from "./agente/protocolo.ts";
+import type { Ferramenta } from "./agente/tipos.ts";
+import { semAcento } from "./agente/tempo.ts";
 
 /**
  * Dentro do Sigma a pessoa vê o que a tela já mostra a ela: domínio liberado = ela vê o módulo da tela correspondente
@@ -17,7 +19,80 @@ export const MODULO_DO_DOMINIO: Record<string, string> = {
   processos: "todos",
   atendimento: "disparos",
   crm: "medicos",
+  // Tarefas (03/12): cada ferramenta já filtra por ctx.userId, então qualquer pessoa vê só as próprias.
+  tarefas: "todos",
+  // Conversas (03/12): além da tela, o papel precisa estar liberado em agente_dominio_acessos (regra dupla na edge),
+  // porque o domínio ainda espera o ok de LGPD no MCP dos sócios. Ver DOMINIOS_COM_ACESSO_DO_AGENTE.
+  conversas: "disparos",
 };
+
+/** Domínios que, dentro do Sigma, também exigem o papel liberado em agente_dominio_acessos (o mesmo portão do MCP). */
+export const DOMINIOS_COM_ACESSO_DO_AGENTE = new Set(["conversas"]);
+
+/**
+ * Ferramentas do registro que o assistente do Sigma NÃO expõe, mesmo com o domínio liberado:
+ * - escrita fora de tarefas (envio de WhatsApp em conversas): o envio segue só pelo Claude dos sócios, com o código de
+ *   confirmação; dentro do Sigma a regra é "mudança só com o clique da pessoa". Tarefas pessoais são só da própria
+ *   pessoa e o Raul liberou criar/concluir direto pelo chat (03/12).
+ * - escalas_imagem: devolve PNG, e o chat do Sigma mostra só texto.
+ */
+export function ferramentaNoAssistente(f: Pick<Ferramenta, "nome" | "escrita">): boolean {
+  if (f.nome.startsWith("sigma_")) return false;
+  if (f.nome === "escalas_imagem") return false;
+  if (f.escrita && !f.nome.startsWith("tarefas_")) return false;
+  return true;
+}
+
+// ---- abrir tela (sigma_abrir_tela, 03/12) ----------------------------------------------------------------------
+
+/** Telas que o assistente abre pelo nome. `modulo` = o mesmo do PermissionRoute da rota em App.tsx ("todos" = sem). */
+export type Tela = { id: string; nome: string; rota: string; modulo: string; termos: string[] };
+export const TELAS_ABRIVEIS: Tela[] = [
+  { id: "inicio", nome: "Início", rota: "/", modulo: "todos", termos: ["inicio", "home", "pagina inicial", "minhas tarefas"] },
+  { id: "prospeccao", nome: "Prospecção (campanhas)", rota: "/prospeccao", modulo: "disparos", termos: ["prospeccao", "campanhas", "campanha"] },
+  { id: "nova_campanha", nome: "Nova campanha", rota: "/prospeccao/nova", modulo: "disparos", termos: ["nova campanha", "criar campanha"] },
+  { id: "conversas", nome: "Conversas", rota: "/conversas", modulo: "disparos", termos: ["conversas", "conversa", "whatsapp", "sigzap"] },
+  { id: "painel_conversas", nome: "Painel de conversas", rota: "/painel-de-conversas", modulo: "disparos", termos: ["painel de conversas"] },
+  { id: "tempo_resposta", nome: "Tempo de resposta", rota: "/tempo-de-resposta", modulo: "disparos", termos: ["tempo de resposta"] },
+  { id: "leads", nome: "Leads", rota: "/leads", modulo: "disparos", termos: ["leads", "lead"] },
+  { id: "numeros", nome: "Números do WhatsApp", rota: "/numeros-whatsapp", modulo: "disparos", termos: ["numeros do whatsapp", "numeros whatsapp", "numeros oficiais", "chips"] },
+  { id: "modelos", nome: "Modelos de mensagem do WhatsApp", rota: "/prospeccao/templates-whatsapp", modulo: "disparos", termos: ["modelos de mensagem", "templates"] },
+  { id: "licitacoes", nome: "Licitações", rota: "/licitacoes", modulo: "licitacoes", termos: ["licitacoes", "licitacao", "editais", "edital"] },
+  { id: "contratos", nome: "Contratos", rota: "/contratos", modulo: "contratos", termos: ["contratos", "contrato"] },
+  { id: "escalas", nome: "Escalas", rota: "/escalas", modulo: "escalas", termos: ["escalas", "escala", "plantoes"] },
+  { id: "bi", nome: "BI", rota: "/bi", modulo: "bi", termos: ["bi", "indicadores", "dashboard"] },
+  { id: "radiologia", nome: "Radiologia", rota: "/radiologia", modulo: "radiologia", termos: ["radiologia", "laudos"] },
+  { id: "financeiro", nome: "Financeiro", rota: "/financeiro", modulo: "financeiro", termos: ["financeiro"] },
+  { id: "medicos", nome: "Médicos", rota: "/medicos", modulo: "medicos", termos: ["medicos", "corpo clinico"] },
+  { id: "vagas", nome: "Vagas", rota: "/vagas", modulo: "todos", termos: ["vagas", "vaga"] },
+];
+
+/** A tela pelo jeito que a pessoa fala. Vence o termo mais longo contido na frase; empate = várias (pergunte qual). */
+export function acharTela(busca: string): Tela[] {
+  const q = ` ${semAcento(busca).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim()} `;
+  if (!q.trim()) return [];
+  const porId = TELAS_ABRIVEIS.filter((t) => t.id === q.trim());
+  if (porId.length) return porId;
+  let melhor = 0;
+  let achadas: Tela[] = [];
+  for (const t of TELAS_ABRIVEIS) {
+    const n = Math.max(0, ...t.termos.filter((x) => q.includes(` ${x} `)).map((x) => x.length));
+    if (!n) continue;
+    if (n > melhor) { melhor = n; achadas = [t]; } else if (n === melhor) achadas.push(t);
+  }
+  return achadas;
+}
+
+export type AlvoRegistro = "contrato" | "licitacao" | "campanha" | "conversa";
+
+/** Rota de um registro no front: o mesmo deep link que as telas já leem (?open=, ?campanha=, ?conversa=). */
+export function rotaDoRegistro(alvo: AlvoRegistro, id: string): string {
+  const v = encodeURIComponent(id);
+  if (alvo === "contrato") return `/contratos?open=${v}`;
+  if (alvo === "licitacao") return `/licitacoes?open=${v}`;
+  if (alvo === "campanha") return `/prospeccao?campanha=${v}`;
+  return `/conversas?conversa=${v}`;
+}
 
 /**
  * A tela de Contratos esconde a lista de contratos de quem tem papel de licitação e não é admin (Contratos.tsx,
@@ -173,6 +248,11 @@ export function instrucoes(acessos: AcessoDominio[], ctx: Contexto): string {
     ...liberados.map((a) => guiaTexto(a.dominio)),
     semAcesso.length ? `\nSem acesso para esta pessoa: ${semAcesso.join(", ")}.` : "",
     emBreve.length ? `Ainda não ligados ao assistente: ${emBreve.join(", ")}.` : "",
+    "",
+    "## Abrir telas",
+    "- Quando a pessoa pedir para abrir, mostrar ou ir para um contrato, licitação, campanha, conversa ou tela (\"abre o contrato de Gaspar\", \"me leva para as licitações\"), chame sigma_abrir_tela. O Sigma abre a tela sozinho.",
+    "- Passe em busca o que a pessoa disse (número, cliente, órgão, nome da campanha ou da tela); para conversa, o id que conversas_buscar devolveu.",
+    "- Achou: diga em uma frase o que abriu. Vários ou nenhum: mostre as opções que a ferramenta devolveu e pergunte qual. Nunca diga que abriu se a ferramenta não abriu.",
   ].filter((l) => l !== "").join("\n");
 }
 

@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  campanhaDaPagina, cartaoEdicao, contextoTela, esquemaGemini, historico, instrucoes, nomeDaTela, roboLiberado, textoValor, veContratos,
+  acharTela, campanhaDaPagina, cartaoEdicao, contextoTela, esquemaGemini, ferramentaNoAssistente, historico, instrucoes, MODULO_DO_DOMINIO,
+  nomeDaTela, roboLiberado, rotaDoRegistro, TELAS_ABRIVEIS, textoValor, veContratos,
 } from "./assistente.ts";
 import { acessosDoUsuario, DOMINIOS } from "./agente/registro.ts";
 
@@ -108,4 +109,43 @@ Deno.test("permissão do robô: só quem está na lista; sem login ou erro de co
   assertEquals(await roboLiberado(falso({ data: null, error: null }), "u2"), false);
   assertEquals(await roboLiberado(falso({ data: { user_id: "u3" }, error: { message: "falhou" } }), "u3"), false);
   assertEquals(await roboLiberado(falso({ data: { user_id: "x" }, error: null }), null), false);
+});
+
+Deno.test("mesma inteligência: todo domínio ativo do registro tem módulo no assistente", () => {
+  for (const d of DOMINIOS.filter((x) => x.status === "ativo")) assert(MODULO_DO_DOMINIO[d.id], `sem módulo: ${d.id}`);
+});
+
+Deno.test("ferramentas do assistente: tudo do registro, menos envio de WhatsApp e a imagem da escala", () => {
+  const nomes = DOMINIOS.flatMap((d) => d.ferramentas).filter(ferramentaNoAssistente).map((f) => f.nome);
+  for (const n of ["tarefas_criar", "tarefas_concluir", "tarefas_minhas", "conversas_buscar", "conversas_ler", "contratos_contrato", "licitacoes_edital"]) {
+    assert(nomes.includes(n), `faltou ${n}`);
+  }
+  for (const n of ["conversas_enviar", "conversas_preparar_resposta", "conversas_preparar_aviso", "escalas_imagem"]) assert(!nomes.includes(n), `não devia: ${n}`);
+  assert(!ferramentaNoAssistente({ nome: "sigma_guia" }));
+});
+
+Deno.test("abrir tela: acha pelo jeito que a pessoa fala e vence o termo mais longo", () => {
+  assertEquals(acharTela("me leva para as licitações").map((t) => t.id), ["licitacoes"]);
+  assertEquals(acharTela("abre o painel de conversas").map((t) => t.id), ["painel_conversas"]);
+  assertEquals(acharTela("Conversas").map((t) => t.id), ["conversas"]);
+  assertEquals(acharTela("escalas").map((t) => t.rota), ["/escalas"]);
+  assertEquals(acharTela("bi").map((t) => t.id), ["bi"]);
+  assertEquals(acharTela("tela que não existe"), []);
+  assertEquals(acharTela("  "), []);
+  // "bi" não pode casar dentro de outra palavra
+  assertEquals(acharTela("combinado").length, 0);
+  for (const t of TELAS_ABRIVEIS) assertEquals(acharTela(t.nome)[0]?.id, t.id, t.nome);
+});
+
+Deno.test("abrir tela: rota do registro usa o deep link que cada tela já lê", () => {
+  const id = "0b9c2f3a-1111-4222-8333-944455556666";
+  assertEquals(rotaDoRegistro("contrato", id), `/contratos?open=${id}`);
+  assertEquals(rotaDoRegistro("licitacao", id), `/licitacoes?open=${id}`);
+  assertEquals(rotaDoRegistro("campanha", id), `/prospeccao?campanha=${id}`);
+  assertEquals(rotaDoRegistro("conversa", id), `/conversas?conversa=${id}`);
+});
+
+Deno.test("instruções: ensinam a abrir telas com sigma_abrir_tela", () => {
+  const t = instrucoes(acessosDoUsuario(DOMINIOS, new Set(["contratos"])), { agora, podeCriar: false, podeEditar: false });
+  assertStringIncludes(t, "sigma_abrir_tela");
 });

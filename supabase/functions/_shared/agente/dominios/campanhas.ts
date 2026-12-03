@@ -108,7 +108,8 @@ async function etapas(ctx: Ctx, id: string | null): Promise<Record<string, numbe
 }
 const linhaEtapas = (m: Record<string, number>) => ETAPAS.map(([k, r]) => `${r} ${m[k] ?? 0}`).join(" · ");
 
-async function resolver(ctx: Ctx, busca: unknown): Promise<Campanha | Resultado> {
+/** Também usado pelo "abrir tela" do assistente do Sigma (sigma_abrir_tela): a mesma busca acha a mesma campanha. */
+export async function resolver(ctx: Ctx, busca: unknown): Promise<Campanha | Resultado> {
   const b = String(busca ?? "").trim();
   if (!b) throw new ErroFerramenta("informe a campanha (nome ou parte do nome)");
   const achadas = acharCampanhas(await listar(ctx), b);

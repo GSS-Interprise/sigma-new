@@ -46,7 +46,7 @@ export function situacao(c: Pick<Base, "status_contrato" | "fim_efetivo">, hoje:
 export const pendente = (c: Pick<Base, "status_contrato" | "assinado">) =>
   c.status_contrato === "Pendente" || c.status_contrato === "Aguardando" || c.assinado === "Pendente";
 
-const nomeContrato = (c: Pick<Base, "codigo_interno" | "cliente">) => `${c.codigo_interno != null ? `nº ${c.codigo_interno} · ` : ""}${c.cliente.replace(/\s+/g, " ").trim()}`;
+export const nomeContrato = (c: Pick<Base, "codigo_interno" | "cliente">) => `${c.codigo_interno != null ? `nº ${c.codigo_interno} · ` : ""}${c.cliente.replace(/\s+/g, " ").trim()}`;
 
 /** Uma linha de contrato, sempre no mesmo formato. */
 export function linhaContrato(c: Base): string {
@@ -131,20 +131,25 @@ export function acharContratos<T extends Pick<Base, "codigo_interno" | "codigo_c
   });
 }
 
+/**
+ * Um contrato pela busca da pessoa, ou o aviso em texto (nenhum ou vários: pergunte qual). Usado por contratos_contrato
+ * e pelo "abrir tela" do assistente do Sigma (sigma_abrir_tela): a mesma busca acha o mesmo contrato nos dois.
+ */
+export async function resolverContrato(ctx: Ctx, busca: string): Promise<Base | string> {
+  let achados = acharContratos(await base(ctx), busca);
+  const ativos = achados.filter((c) => c.status_contrato === "Ativo");
+  if (ativos.length === 1) achados = ativos;
+  if (achados.length === 1) return achados[0];
+  return achados.length === 0
+    ? `Nenhum contrato casa com "${busca}".`
+    : `"${busca}" casa com ${achados.length} contratos. Pergunte qual: ${achados.slice(0, 8).map((c) => `${nomeContrato(c)} (${c.status_contrato}${c.especialidade ? `, ${c.especialidade.trim()}` : ""})`).join("; ")}`;
+}
+
 async function contrato(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
   const busca = String(a.busca ?? "").trim();
   if (!busca) throw new ErroFerramenta("informe o número do contrato, o cliente (hospital, prefeitura) ou o objeto");
-  const cs = await base(ctx);
-  let achados = acharContratos(cs, busca);
-  const ativos = achados.filter((c) => c.status_contrato === "Ativo");
-  if (ativos.length === 1) achados = ativos;
-  if (achados.length !== 1) {
-    const texto = achados.length === 0
-      ? `Nenhum contrato casa com "${busca}".`
-      : `"${busca}" casa com ${achados.length} contratos. Pergunte qual: ${achados.slice(0, 8).map((c) => `${nomeContrato(c)} (${c.status_contrato}${c.especialidade ? `, ${c.especialidade.trim()}` : ""})`).join("; ")}`;
-    return { resumo: texto, dados: { aviso: texto }, fonte: await frescor(ctx) };
-  }
-  const c = achados[0];
+  const c = await resolverContrato(ctx, busca);
+  if (typeof c === "string") return { resumo: c, dados: { aviso: c }, fonte: await frescor(ctx) };
   const hoje = hojeBR(ctx.agora);
   const [{ data: itens }, { data: adit }, { data: renov }] = await Promise.all([
     ctx.svc.from("contrato_itens").select("item, quantidade, valor_item").eq("contrato_id", c.id).order("id"),

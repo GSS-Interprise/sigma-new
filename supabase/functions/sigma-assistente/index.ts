@@ -18,8 +18,10 @@ import { acharCampanhas } from "../_shared/agente/dominios/campanhas.ts";
 import { semAcento } from "../_shared/agente/tempo.ts";
 import { ErroFerramenta } from "../_shared/agente/tipos.ts";
 import {
-  campanhaDaPagina, type Cartao, cartaoEdicao, esquemaGemini, historico, instrucoes, MODULO_DO_DOMINIO, type Mudanca, roboLiberado, veContratos,
+  campanhaDaPagina, type Cartao, cartaoEdicao, DOMINIOS_COM_ACESSO_DO_AGENTE, esquemaGemini, ferramentaNoAssistente, historico, instrucoes,
+  MODULO_DO_DOMINIO, type Mudanca, roboLiberado, veContratos,
 } from "../_shared/assistente.ts";
+import { abrirTela, ESQ_ABRIR, type Navegar } from "./abrir.ts";
 import { claudeLigado, ERRO_DESISTIU, pedirAoClaude } from "../_shared/motor-ia.ts";
 import { type Chamada, instrucoesClaude, lerPasso, pedidoClaude, type Rodada } from "./claude.ts";
 
@@ -37,7 +39,11 @@ const UFS = ["AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "
   "RO", "RR", "RS", "SC", "SE", "SP", "TO"];
 
 type Ferr = { nome: string; descricao: string; esquema: unknown; rodar: (args: Record<string, unknown>) => Promise<string> };
-type Estado = { svc: SupabaseClient; usr: SupabaseClient; userId: string; conversaId: string; proposta: { id: string; tipo: string; resumo: Cartao } | null };
+type Estado = {
+  svc: SupabaseClient; usr: SupabaseClient; userId: string; conversaId: string; proposta: { id: string; tipo: string; resumo: Cartao } | null;
+  /** Tela que sigma_abrir_tela achou nesta resposta: o front navega para ela (a última vale). */
+  navegar: Navegar | null;
+};
 
 // ---- ferramentas de campanha (só para quem pode) -------------------------------------------------------------
 
@@ -320,6 +326,13 @@ Deno.serve(async (req) => {
   const ids = Object.keys(MODULO_DO_DOMINIO);
   const flags = await Promise.all(ids.map((d) => pode(MODULO_DO_DOMINIO[d])));
   const liberados = new Set(ids.filter((_, i) => flags[i]));
+  // Regra dupla (conversas): além da tela, o papel liberado em agente_dominio_acessos, o mesmo portão do MCP dos sócios.
+  if ([...liberados].some((d) => DOMINIOS_COM_ACESSO_DO_AGENTE.has(d))) {
+    const { data: doAgente, error: eAg } = await svc.rpc("agente_dominios_do_usuario", { p_user: userId });
+    if (eAg) console.error("[sigma-assistente] agente_dominios_do_usuario", eAg.message);
+    const ok = new Set(((doAgente ?? []) as string[]).map(String));
+    for (const d of DOMINIOS_COM_ACESSO_DO_AGENTE) if (!ok.has(d)) liberados.delete(d);
+  }
   if (liberados.has("contratos")) {
     const { data: rs } = await svc.from("user_roles").select("role").eq("user_id", userId);
     if (!veContratos(((rs || []) as { role: string }[]).map((r) => String(r.role)))) liberados.delete("contratos");
@@ -344,14 +357,24 @@ Deno.serve(async (req) => {
     .order("criado_em").order("id").limit(200);
   await svc.from("assistente_mensagens").insert({ conversa_id: conversaId, papel: "usuario", texto: mensagem });
 
-  const e: Estado = { svc, usr, userId, conversaId: conversaId!, proposta: null };
+  const e: Estado = { svc, usr, userId, conversaId: conversaId!, proposta: null, navegar: null };
   const ctx = () => ({ svc, userId, agora: new Date() });
   // sigma_guia e sigma_dominios ficam de fora: o guia dos domínios liberados já vai nas instruções, e chamá-los custava
-  // uma volta inteira ao modelo (de 32 s para a metade no teste de 21/11).
-  const ferrs: Ferr[] = exp.ferramentas.filter((f) => !f.nome.startsWith("sigma_")).map((f) => ({
+  // uma volta inteira ao modelo (de 32 s para a metade no teste de 21/11). Envio de WhatsApp e imagem também (ferramentaNoAssistente).
+  const ferrs: Ferr[] = exp.ferramentas.filter(ferramentaNoAssistente).map((f) => ({
     nome: f.nome, descricao: f.descricao, esquema: f.inputSchema,
     rodar: async (args) => renderizar(await f.executar(ctx(), args)),
   }));
+  ferrs.push({
+    nome: "sigma_abrir_tela",
+    descricao: "Abre no Sigma, para a pessoa, um contrato, uma licitação, uma campanha, uma conversa ou uma tela pelo nome. Use quando ela pedir para abrir, mostrar ou ir para algo.",
+    esquema: ESQ_ABRIR,
+    rodar: async (a) => {
+      const r = await abrirTela(ctx(), a, liberados, pode);
+      if (r.navegar) e.navegar = r.navegar;
+      return r.texto;
+    },
+  });
   if (podeCriar) {
     ferrs.push({ nome: "campanhas_opcoes_criacao", descricao: "Modelos de mensagem aprovados e números oficiais disponíveis para criar ou editar campanha.", esquema: { type: "object", properties: {} }, rodar: () => opcoesCriacao(e) });
     ferrs.push({ nome: "campanhas_propor_criacao", descricao: "Monta a proposta de uma campanha de prospecção nova para a pessoa conferir e confirmar. Não grava nada.", esquema: ESQ_CRIAR, rodar: (a) => proporCriacao(e, a) });
@@ -438,5 +461,5 @@ Deno.serve(async (req) => {
     modelo: modelo || null, ms: Date.now() - t0, erro,
   });
   await svc.from("assistente_conversas").update({ atualizada_em: new Date().toISOString() }).eq("id", conversaId);
-  return json({ conversa_id: conversaId, texto, proposta: e.proposta, ferramentas: usadas.map((x) => x.nome), erro: !!erro });
+  return json({ conversa_id: conversaId, texto, proposta: e.proposta, navegar: e.navegar, ferramentas: usadas.map((x) => x.nome), erro: !!erro });
 });

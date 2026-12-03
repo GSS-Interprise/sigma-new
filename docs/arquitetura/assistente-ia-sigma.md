@@ -170,6 +170,15 @@ Cada um pelo molde da §3i do protocolo (módulo, arquivo de casos, `PROTOCOLO_V
 - [x] T6 — Domínio licitações (fase 2) + casos + bateria. (21/11: 4 ferramentas, protocolo v1.2.0, bateria 18/18; no MCP liberado só para admin)
 - [x] T7 — Domínio contratos (fase 3) + casos + bateria. (22/11: 4 ferramentas — panorama, vencimentos, contrato, itens —, protocolo v1.3.0, bateria 21/21; quem só tem papel de licitação não recebe o domínio, igual à tela; no MCP liberado só para admin)
 - [x] T8 — Manual curto do Sigma e domínio processos (fase 4). (22/11: 9 páginas em docs/manual-sigma, escritas a partir do código; embutidas em _shared/agente/manual/paginas.gen.ts por scripts/gerar-manual-agente.ts — o teste falha se o .md mudar sem rodar o gerador; cada página só aparece para quem vê o módulo dela; protocolo v1.4.0, bateria 26/26; no MCP liberado só para admin)
+- [x] T10 — Mesma inteligência do Claude dos sócios + abrir tela (item 6 da reunião com a Ramone, 02/12). (03/12:
+  `tarefas` (com criar/concluir) e `conversas` (só leitura) entram no assistente; conversas exige a tela **e** o papel
+  liberado em `agente_dominio_acessos`, o mesmo portão do MCP. Ficam de fora o envio de WhatsApp e `escalas_imagem`
+  (`ferramentaNoAssistente`). Ferramenta `sigma_abrir_tela` (só no assistente, `sigma-assistente/abrir.ts`): contrato,
+  licitação, campanha, conversa ou tela pelo nome, com os MESMOS resolvedores dos domínios (`resolverContrato`,
+  `resolverLicitacao`, `resolver` de campanhas); nome ambíguo pergunta qual. A edge devolve `navegar: {rota, rotulo}`,
+  o front navega e a mensagem mostra "Abri: …" com "Abrir de novo". O estado do chat subiu para o `AssistenteProvider`
+  (App.tsx): antes, trocar de tela apagava a conversa. Paridade conferida: `contratos_vencimentos` deu o mesmo texto no
+  assistente e no MCP; bateria 40/40 depois do deploy.)
 - [ ] T9 — Motor Claude da GSS (quando a conta Max estiver conectada e a GSS aprovar).
 
 ## 7. Critério de pronto

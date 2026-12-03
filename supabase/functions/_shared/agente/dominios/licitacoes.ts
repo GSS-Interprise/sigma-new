@@ -127,8 +127,15 @@ export function acharLicitacoes<T extends { titulo: string | null; numero_edital
 const textoDoHtml = (h: string | null) => String(h || "").replace(/<(br|\/p|\/li|\/h\d)[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ")
   .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim();
 
-async function edital(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
-  const busca = String(a.busca ?? "").trim();
+type L = { id: string; titulo: string | null; numero_edital: string | null; licitacao_codigo: string | null; orgao: string | null; municipio_uf: string | null;
+  valor_estimado: number | null; data_disputa: string | null; status: string; empresa: string | null; etiquetas: string[] | null; deliberacao: string | null;
+  arquivado_em: string | null; responsavel_id: string | null; created_at: string };
+
+/**
+ * Uma licitação do quadro pela busca da pessoa, ou o aviso em texto (nenhuma ou várias: pergunte qual). Usado por
+ * licitacoes_edital e pelo "abrir tela" do assistente do Sigma (sigma_abrir_tela): a mesma busca acha o mesmo card.
+ */
+export async function resolverLicitacao(ctx: Ctx, busca: string): Promise<L | string> {
   if (busca.length < 3) throw new ErroFerramenta("informe o número do edital, o órgão ou parte do título (3 letras ou mais)");
   const termo = busca.replace(/[%,()]/g, " ").trim();
   const { data, error } = await ctx.svc.from("licitacoes")
@@ -137,20 +144,19 @@ async function edital(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> 
     .or(`titulo.ilike.%${termo}%,numero_edital.ilike.%${termo}%,orgao.ilike.%${termo}%,licitacao_codigo.ilike.%${termo}%`)
     .order("arquivado_em", { ascending: false, nullsFirst: true }).order("data_disputa", { ascending: false }).order("id").limit(50);
   if (error) throw error;
-  type L = { id: string; titulo: string | null; numero_edital: string | null; licitacao_codigo: string | null; orgao: string | null; municipio_uf: string | null;
-    valor_estimado: number | null; data_disputa: string | null; status: string; empresa: string | null; etiquetas: string[] | null; deliberacao: string | null;
-    arquivado_em: string | null; responsavel_id: string | null; created_at: string };
   let achadas = acharLicitacoes((data || []) as L[], busca);
   if (!achadas.length) achadas = (data || []) as L[];
   const ativas = achadas.filter((l) => !l.arquivado_em);
   if (ativas.length === 1) achadas = ativas;
-  if (achadas.length !== 1) {
-    const texto = achadas.length === 0
-      ? `Nenhuma licitação do quadro casa com "${busca}".`
-      : `"${busca}" casa com ${achadas.length} licitações. Pergunte qual: ${achadas.slice(0, 8).map((l) => `${(l.titulo || "").trim().slice(0, 70)} (${l.numero_edital || "sem número"}, ${l.orgao || "órgão?"}${l.arquivado_em ? ", arquivada" : ""})`).join("; ")}`;
-    return { resumo: texto, dados: { aviso: texto }, fonte: aoVivo(ctx) };
-  }
-  const l = achadas[0];
+  if (achadas.length === 1) return achadas[0];
+  return achadas.length === 0
+    ? `Nenhuma licitação do quadro casa com "${busca}".`
+    : `"${busca}" casa com ${achadas.length} licitações. Pergunte qual: ${achadas.slice(0, 8).map((l) => `${(l.titulo || "").trim().slice(0, 70)} (${l.numero_edital || "sem número"}, ${l.orgao || "órgão?"}${l.arquivado_em ? ", arquivada" : ""})`).join("; ")}`;
+}
+
+async function edital(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const l = await resolverLicitacao(ctx, String(a.busca ?? "").trim());
+  if (typeof l === "string") return { resumo: l, dados: { aviso: l }, fonte: aoVivo(ctx) };
   const [{ data: col }, { data: resp }, { data: an }, { data: tarefas }] = await Promise.all([
     ctx.svc.from("licitacoes_colunas").select("nome").eq("status_vinculado", l.status).maybeSingle(),
     l.responsavel_id ? ctx.svc.from("profiles").select("nome_completo").eq("id", l.responsavel_id).maybeSingle() : Promise.resolve({ data: null }),

@@ -8,6 +8,7 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { PermissionRoute } from "@/components/auth/PermissionRoute";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
+import { AssistenteProvider } from "@/components/assistente/AssistenteContext";
 import Dashboard from "./pages/Dashboard";
 import Licitacoes from "./pages/Licitacoes";
 import TriagemLicitacoes from "./pages/TriagemLicitacoes";
@@ -96,6 +97,8 @@ const App = () => (
         <Sonner />
         <BrowserRouter>
           <AuthProvider>
+          {/* Estado do assistente acima das rotas: a conversa sobrevive à troca de tela (o assistente abre telas). */}
+          <AssistenteProvider>
             {/* Modal de "itens atrasados" desligado em 24/11 (Raul: "não pode mais aparecer"). Para admin ele somava as
                 pendências de todos os setores (200 "Captação de edital" de janeiro) e travava a tela a cada 40 min,
                 inclusive na frente dos sócios. Os atrasados continuam nas telas de demandas. */}
@@ -175,6 +178,7 @@ const App = () => (
             {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
             <Route path="*" element={<NotFound />} />
             </Routes>
+          </AssistenteProvider>
           </AuthProvider>
         </BrowserRouter>
       </TooltipProvider>

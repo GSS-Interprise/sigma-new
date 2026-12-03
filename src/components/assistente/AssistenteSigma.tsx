@@ -9,23 +9,20 @@
 // sem escurecer a página (dá para seguir usando a tela). Minimizar (botão, Esc ou o próprio robô) guarda a conversa;
 // resposta que chega minimizada acende um ponto no robô.
 // Responde conforme a tela: dentro de uma campanha (?campanha=<id>), pergunta sem campanha citada é sobre ela.
+// 03/12 (Ramone, item 6): "abre o contrato de X" abre a tela. A edge devolve `navegar` {rota, rotulo}; aqui navegamos e
+// a mensagem ganha o chip "Abri: …" com "Abrir de novo". O estado do chat mora no AssistenteProvider (App.tsx) para
+// sobreviver à troca de tela.
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, Loader2, RotateCcw, Send } from "lucide-react";
+import { ArrowRight, ChevronDown, ExternalLink, Loader2, RotateCcw, Send } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { RoboMedico } from "./RoboMedico";
-
-type Linha = { rotulo: string; antes: string | null; depois: string };
-type Proposta = { id: string; tipo: "criar_campanha" | "editar_campanha"; resumo: { titulo: string; linhas: Linha[]; aviso?: string } };
-type Msg = {
-  id: string; papel: "usuario" | "assistente"; texto: string; proposta?: Proposta | null;
-  decisao?: { estado: "confirmando" | "confirmada" | "descartada" | "erro"; texto?: string; campanhaId?: string };
-};
+import { type Msg, type Navegar, useAssistente } from "./AssistenteContext";
 
 const SUGESTOES: { rota: RegExp; itens: string[] }[] = [
   { rota: /^\/(prospeccao|campanhas|disparos)/, itens: ["Como estão as campanhas ativas?", "Quantos médicos receberam mensagem hoje?", "Quem está esperando resposta da equipe?", "Quero criar uma campanha nova"] },
@@ -102,6 +99,18 @@ function CartaoProposta({ m, onConfirmar, onDescartar }: { m: Msg; onConfirmar: 
   );
 }
 
+/** Confirmação de que a tela foi aberta, com o caminho de volta (a pessoa pode ter saído dela depois). */
+function ChipAbriu({ n, onAbrir }: { n: Navegar; onAbrir: () => void }) {
+  return (
+    <div className="mt-2 flex items-center justify-between gap-2 rounded-md border bg-card px-2.5 py-1.5 text-xs">
+      <span className="min-w-0 break-words"><span className="text-muted-foreground">Abri: </span><span className="font-medium">{n.rotulo}</span></span>
+      <Button variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-2 text-xs" onClick={onAbrir}>
+        <ExternalLink className="h-3.5 w-3.5" />Abrir de novo
+      </Button>
+    </div>
+  );
+}
+
 const ERRO_RPC: Record<string, string> = {
   sem_permissao: "Você não tem acesso a isso.",
   proposta_expirada: "A proposta venceu (2 h). Peça de novo ao assistente.",
@@ -122,13 +131,9 @@ export function AssistenteSigma() {
       return (data?.nome as string | undefined)?.trim() ?? null;
     },
   });
-  const [aberto, setAberto] = useState(false);
-  const [naoLida, setNaoLida] = useState(false);
-  const abertoRef = useRef(false);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [conversaId, setConversaId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { msgs, setMsgs, conversaId, setConversaId, aberto, setAberto, naoLida, setNaoLida, enviando, setEnviando, abertoRef } = useAssistente();
   const [texto, setTexto] = useState("");
-  const [enviando, setEnviando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
   const sugestoes = useMemo(
@@ -142,12 +147,11 @@ export function AssistenteSigma() {
     };
     window.addEventListener("keydown", atalho);
     return () => window.removeEventListener("keydown", atalho);
-  }, []);
+  }, [setAberto]);
   useEffect(() => { fim.current?.scrollIntoView({ block: "end" }); }, [msgs, enviando]);
   useEffect(() => {
-    abertoRef.current = aberto;
     if (aberto) { setNaoLida(false); setTimeout(() => campo.current?.focus(), 50); }
-  }, [aberto]);
+  }, [aberto, setNaoLida]);
 
   const muda = (id: string, p: Partial<Msg>) => setMsgs((ms) => ms.map((m) => (m.id === id ? { ...m, ...p } : m)));
 
@@ -161,7 +165,9 @@ export function AssistenteSigma() {
       const { data, error } = await supabase.functions.invoke("sigma-assistente", { body: { mensagem, conversa_id: conversaId, pagina: pathname + search, campanha_id: campanhaId } });
       if (error) throw error;
       setConversaId(data.conversa_id);
-      setMsgs((ms) => [...ms, { id: crypto.randomUUID(), papel: "assistente", texto: data.texto, proposta: data.proposta }]);
+      const navegar = (data.navegar ?? null) as Navegar | null;
+      setMsgs((ms) => [...ms, { id: crypto.randomUUID(), papel: "assistente", texto: data.texto, proposta: data.proposta, navegar }]);
+      if (navegar?.rota?.startsWith("/")) navigate(navegar.rota);
       if (!abertoRef.current) setNaoLida(true);
     } catch (e) {
       setMsgs((ms) => [...ms, { id: crypto.randomUUID(), papel: "assistente", texto: `Não consegui responder agora (${(e as Error).message}). Tente de novo.` }]);
@@ -233,7 +239,7 @@ export function AssistenteSigma() {
               <div className="flex flex-col items-center pt-2 text-center">
                 <span className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-primary"><RoboMedico className="h-12 w-12" /></span>
                 <p className="mt-3 text-base font-semibold">Oi! Em que posso ajudar?</p>
-                <p className="mt-1 text-muted-foreground">Responde com os dados que você já vê. Mudança só com o seu clique.</p>
+                <p className="mt-1 text-muted-foreground">Responde com os dados que você já vê e abre a tela que você pedir. Mudança em campanha só com o seu clique.</p>
                 <div className="mt-4 grid w-full gap-2">
                   {sugestoes.map((s) => (
                     <button key={s} type="button" onClick={() => enviar(s)}
@@ -251,6 +257,7 @@ export function AssistenteSigma() {
                 )}
                 <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2", m.papel === "usuario" ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm bg-muted")}>
                   {m.papel === "usuario" ? <p className="whitespace-pre-wrap break-words">{m.texto}</p> : <Texto texto={m.texto} />}
+                  {m.navegar && <ChipAbriu n={m.navegar} onAbrir={() => navigate(m.navegar!.rota)} />}
                   {m.proposta && <CartaoProposta m={m} onConfirmar={() => confirmar(m)} onDescartar={() => descartar(m)} />}
                 </div>
               </div>
