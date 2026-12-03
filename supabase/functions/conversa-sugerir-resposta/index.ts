@@ -92,7 +92,8 @@ async function claudeLigado(svc: Svc): Promise<boolean> {
 // aqui o resultado é apagado logo depois de lido (LGPD; migração 20261125110000).
 async function pedirAoClaude(svc: Svc, sistema: string, pedido: string, jsonOut: boolean, esperaMs = ESPERA_CLAUDE_MS): Promise<string | null> {
   const { data: id, error } = await svc.rpc("rotina_pedir", {
-    p_tipo: TIPO_CLAUDE, p_payload: { instrucoes: sistema, pedido, formato: jsonOut ? "json" : "texto" },
+    // prioridade (03/12): quem está olhando a tela (espera curta) passa na frente da rotina automática na fila da VPS
+    p_tipo: TIPO_CLAUDE, p_payload: { instrucoes: sistema, pedido, formato: jsonOut ? "json" : "texto", prioridade: esperaMs === ESPERA_CLAUDE_MS ? 10 : 0 },
   });
   if (error || !id) return null;
   const limpar = () => svc.from("rotina_pedidos").update({ payload: {}, resultado: null }).eq("id", id).then(() => null, () => null);

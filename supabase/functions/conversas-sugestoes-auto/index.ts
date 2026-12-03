@@ -7,7 +7,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 
 // 02/12: a sugestão passou para o Sonnet (uns 15-30 s cada, até 70 s de espera antes do Gemini). As 3 vão juntas para a
 // fila; o worker da VPS atende uma por vez, então a rodada fica abaixo do limite de tempo da edge.
-const POR_RODADA = 3;
+const POR_RODADA = 4;
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { "Content-Type": "application/json" } });
 
 Deno.serve(async (req) => {

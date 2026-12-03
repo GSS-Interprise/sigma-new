@@ -903,7 +903,7 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
                   <span className="rounded-md bg-[#d1f4ff] px-3 py-1 text-xs font-medium text-[#0b4f6c] shadow-sm dark:bg-[#103844] dark:text-[#9de1f5]">Pelo número {numeroMsg}</span>
                 </div>
               )}
-              <Balao mensagem={m} autores={autores} />
+              <Balao mensagem={m} autores={autores} mostrarNumero={qtdNumeros > 1} />
             </div>
           );
         })}
@@ -1016,8 +1016,12 @@ function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; au
     }
   })();
   const legenda = conteudo ? m.media_caption : m.message_text;
-  // Heron (01/12): na conversa unificada, cada mensagem diz por qual número da GSS passou.
-  const pelo = mostrarNumero && (m.numero_nome || m.numero) ? ` · pelo ${m.numero_nome || fone(m.numero)}` : "";
+  // Heron (01/12) e Raul (03/12): toda mensagem nossa diz por qual número da GSS saiu, com o dono do número quando tem
+  // ("pelo Maicon (3761)"), mesmo com um número só na conversa. Antes o Balao nunca recebia mostrarNumero e nada aparecia.
+  // A do médico só diz o número quando a conversa junta mais de um (senão é ruído).
+  // nome_do_numero devolve "número (3761)" quando o número não tem dono: aí vale o telefone inteiro
+  const nomeNumero = m.numero_nome && m.numero_nome !== "Zenvia" && !/^número \(/.test(m.numero_nome) ? m.numero_nome : m.numero ? fone(m.numero) : "";
+  const pelo = nomeNumero && (m.from_me || mostrarNumero) ? ` · pelo ${nomeNumero}` : "";
   return (
     <div className={cn("mb-1 flex", m.from_me ? "justify-end" : "justify-start")}>
       <div className={cn("max-w-[75%] rounded-lg px-2.5 pb-1 pt-1.5 text-sm shadow-sm",
@@ -1046,7 +1050,7 @@ function Balao({ mensagem: m, autores, mostrarNumero }: { mensagem: Mensagem; au
               : m.numero_nome === "Zenvia" ? "Enviada pela Zenvia" : "IA ou campanha"}{pelo}
           </p>
         )}
-        {!m.from_me && pelo && <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">Recebida pelo {m.numero_nome || fone(m.numero)}</p>}
+        {!m.from_me && pelo && <p className="mt-0.5 text-[11px] text-[#667781] dark:text-[#8696a0]">Recebida pelo {nomeNumero}</p>}
         {!conteudo && !legenda && <i className="text-muted-foreground">Mensagem sem texto ({m.message_type || "desconhecida"})</i>}
         <span className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-[#667781] dark:text-[#8696a0]">
           {format(new Date(m.sent_at), "HH:mm")}
