@@ -18,7 +18,7 @@ import { transcreverEGravar } from "../_shared/transcrever_audio.ts";
 import { REGIAO_SEM_VALOR } from "../_shared/playbook_prospeccao.ts";
 import {
   type Contexto, escolhaDoModelo, janelaAberta, lerSugestao, lerUsosLiberados, limparSugestao, type MensagemConversa, type ModeloAprovado,
-  modeloDeRetomada, oportunidadeDoBriefing, promptModelo, promptRetomada, promptTexto, textoParaVariavel, transcricao, usoDoNumero,
+  modeloDeRetomada, oportunidadeDoBriefing, PREFIXO_RETOMADA, promptModelo, promptRetomada, promptTexto, textoParaVariavel, transcricao, usoDoNumero,
 } from "./logica.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
@@ -261,7 +261,10 @@ Deno.serve(async (req) => {
   // remetente: quem pediu; no automático, o dono do número (quem vai responder por ele)
   const { data: dono } = automatico ? await svc.from("whatsapp_chakra_connections").select("responsavel_id").eq("phone_e164", inst.phone_number).limit(1).maybeSingle() : { data: null };
   const { data: perfil } = await svc.from("profiles").select("nome_completo").eq("id", userId ?? dono?.responsavel_id ?? "00000000-0000-0000-0000-000000000000").maybeSingle();
-  const ctx: Contexto = { uso, remetente: primeiroNome(perfil?.nome_completo), contato, campanha, situacao, extra: extraCfg?.valor || null };
+  // repertório da equipe (ia-repertorio-equipe): o último pronto; sem ele, a sugestão segue como antes
+  const { data: rep } = await svc.from("ia_repertorio_equipe").select("conteudo").eq("status", "pronto")
+    .order("concluido_em", { ascending: false }).limit(1).maybeSingle();
+  const ctx: Contexto = { uso, remetente: primeiroNome(perfil?.nome_completo), contato, campanha, situacao, extra: extraCfg?.valor || null, repertorio: rep?.conteudo || null };
   const espera = automatico ? ESPERA_CLAUDE_AUTO_MS : ESPERA_CLAUDE_MS;
   const conversa = transcricao(msgs);
 
@@ -348,17 +351,27 @@ entendimento, a intenção e o próximo passo.</formato>`, true, espera);
           sugestao_id: s?.id ?? null,
         });
       }
+      // Sem texto (a IA decidiu não responder ou encerrar): fica só o entendimento. Antes caía no caminho do modelo de
+      // vaga, que escolhia o próprio modelo de retomada e cortava o {{2}} em 60 caracteres (Sabrina, 03/12).
+      const { data: s } = await svc.from("conversa_sugestoes").insert({
+        conversation_id: conversaId, user_id: automatico ? null : userId, tipo: "texto", texto_sugerido: "", modelo_ia: g.modelo, motor: g.motor, automatica: automatico,
+        entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo,
+      }).select("id").single();
+      return json({ fora_janela: true, so_entendimento: true, entendimento: e.entendimento, intencao: e.intencao, proximo_passo: e.proximo_passo, motor: g.motor, sugestao_id: s?.id ?? null });
     }
-    let escolha = { modelo: modelos[0], motivo: null as string | null, valores: {} as Record<string, string> };
+    // O modelo de retomada só serve com a resposta da IA no {{2}}: fora da escolha de modelo de vaga.
+    const deVaga = modelos.filter((m) => !m.friendly_name.startsWith(PREFIXO_RETOMADA));
+    if (!deVaga.length) return json({ fora_janela: true, modelo_sugerido: null, sugestao_id: null });
+    let escolha = { modelo: deVaga[0], motivo: null as string | null, valores: {} as Record<string, string> };
     let modeloIa: string | null = null;
     let motor: "claude" | "gemini" | null = null; // um modelo só e sem campo além do nome: escolha direta, sem IA
     // Heron (01/12): "a pessoa só manda enviar" — a IA também preenche os campos do modelo (especialidade, cidade...).
-    if (modelos.length > 1 || /\{\{[2-9]\}\}/.test(modelos[0].body)) {
-      const p = promptModelo(ctx, conversa, modelos);
+    if (deVaga.length > 1 || /\{\{[2-9]\}\}/.test(deVaga[0].body)) {
+      const p = promptModelo(ctx, conversa, deVaga);
       const g = await gerar(svc, p.sistema, p.pedido, true);
       modeloIa = g.modelo;
       motor = g.motor;
-      escolha = escolhaDoModelo(g.texto, modelos) || escolha;
+      escolha = escolhaDoModelo(g.texto, deVaga) || escolha;
     }
     // Guarda o modelo como o médico vai ler (Raul, 02/12: o Painel mostrava "Olá, Dr(a). {{1}}..."). O nome vem do
     // cadastro quando a IA não preencheu; campo que ninguém preencheu fica com {{n}} e o Painel não mostra como sugestão.

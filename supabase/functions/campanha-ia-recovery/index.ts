@@ -251,7 +251,8 @@ serve(async (req) => {
     }).then((r) => r.json()).catch((e) => ({ error: String(e) }));
     const modelo = sug?.modelo_sugerido;
     const passo = String(sug?.proximo_passo || "");
-    if (!modelo?.template_id || !String(modelo?.valores?.["2"] || "").trim() || ["nao_responder", "encerrar_com_agradecimento"].includes(passo)) {
+    // Sem passo, a IA não devolveu o JSON e o texto não é confiável para sair sozinho (o Painel ainda mostra a leitura).
+    if (!modelo?.template_id || !String(modelo?.valores?.["2"] || "").trim() || !passo || ["nao_responder", "encerrar_com_agradecimento"].includes(passo)) {
       // sem modelo de retomada no número, ou a IA concluiu que não há o que mandar: o Painel mostra a leitura
       await encerrar(item, { sem_nova_tentativa: "retomada_sem_mensagem", passo: passo || null, erro_sugestao: sug?.error ?? null });
       results.push({ msg_id: item.msg_id, retomada: false, passo: passo || null, reason: sug?.error ?? "sem_modelo_ou_nada_a_responder" });

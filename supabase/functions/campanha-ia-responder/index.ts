@@ -650,7 +650,19 @@ serve(async (req) => {
       if (original?.sent_at) atrasoHoras = (Date.now() - new Date(original.sent_at).getTime()) / 3_600_000;
     }
     // Campanha com local em sigilo (17/11): a IA recebe o briefing sem hospital/cidade; não tem como vazar.
-    const prompt = buildPrompt(briefingPublico(briefing), lead, perfilInteresse, timelineOutros, { atrasoHoras });
+    const promptBase = buildPrompt(briefingPublico(briefing), lead, perfilInteresse, timelineOutros, { atrasoHoras });
+    // Repertório da equipe (03/12/2026, Raul e Heron): o jeito real de a prospecção responder, aprendido das conversas
+    // (ia-repertorio-equipe). Sem hospital, cidade nem valor: o briefing continua mandando nos dados da vaga.
+    const { data: repertorio } = await supabase.from("ia_repertorio_equipe").select("conteudo").eq("status", "pronto")
+      .order("concluido_em", { ascending: false }).limit(1).maybeSingle();
+    const prompt = repertorio?.conteudo
+      ? `${promptBase}
+
+<repertorio_da_equipe>
+É assim que a equipe de prospecção da GSS costuma responder; siga o tom e o padrão, sempre com os dados do briefing acima:
+${String(repertorio.conteudo).slice(0, 3500)}
+</repertorio_da_equipe>`
+      : promptBase;
 
     const aiResponse = await geminiChat(
       GEMINI_CHAT,

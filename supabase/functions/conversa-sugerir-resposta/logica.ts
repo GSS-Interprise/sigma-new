@@ -73,6 +73,8 @@ export type Contexto = {
   situacao?: string[];
   /** regras novas do time (supabase_config.sugestao_playbook_extra) */
   extra?: string | null;
+  /** como a equipe de prospecção responde de verdade, tirado das conversas (ia_repertorio_equipe, 03/12/2026) */
+  repertorio?: string | null;
 };
 
 const DESCRICAO_USO: Record<string, string> = {
@@ -100,6 +102,12 @@ ${c.campanha.oportunidade.join("\n") || "Sem dados da vaga."}
     if (c.campanha.handoff) linhas.push(`<handoff>${c.campanha.handoff}</handoff>`);
   }
   if (c.situacao?.length) linhas.push(`<situacao>\n${c.situacao.join("\n")}\n</situacao>`);
+  // Repertório (03/12, Raul e Heron): o jeito real da equipe, aprendido das conversas. As regras da campanha e do time
+  // vêm depois e mandam mais: o repertório diz o tom e o padrão, não o valor nem o hospital da vaga.
+  if (c.repertorio?.trim()) linhas.push(`<repertorio_da_equipe>
+É assim que a equipe de prospecção da GSS costuma responder; siga o tom e o padrão, com os dados desta vaga:
+${c.repertorio.trim().slice(0, 3500)}
+</repertorio_da_equipe>`);
   if (c.extra?.trim()) linhas.push(`<regras_novas_do_time>\n${c.extra.trim().slice(0, 3000)}\n</regras_novas_do_time>`);
   return linhas.join("\n");
 }
