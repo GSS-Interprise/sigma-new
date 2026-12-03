@@ -231,7 +231,7 @@ export default function Conversas() {
               <div className="flex items-center gap-2">
                 <div className="relative min-w-0 flex-1">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar nome, telefone ou palavra" aria-label="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
+                  <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nome, telefone ou palavra" aria-label="Buscar nome, telefone ou palavra da conversa" className="h-9 pl-9" />
                 </div>
                 <select value={dono} onChange={(e) => setDono(e.target.value as DonoConversa)} aria-label="De quem é a conversa"
                   disabled={buscando} title={buscando ? "A busca procura em todas as conversas" : "De quem é a conversa"}
@@ -245,11 +245,11 @@ export default function Conversas() {
                   {numeroSel && <button type="button" onClick={() => setNumeroSel(null)} className="ml-1 font-medium text-primary hover:underline">Buscar em todos</button>}
                 </p>
               )}
-              <div className="grid grid-cols-4 gap-0.5 rounded-md bg-muted p-0.5" role="tablist" aria-label="Situação da conversa">
+              <div className="flex gap-0.5 rounded-md bg-muted p-0.5" role="tablist" aria-label="Situação da conversa">
                 {FILTROS.map((f) => (
                   <button key={f.valor} type="button" role="tab" aria-selected={filtroEfetivo === f.valor} title={f.dica}
                     onClick={() => { setFiltro(f.valor); setBusca(""); setBuscaAplicada(""); }}
-                    className={cn("truncate rounded px-1 py-1.5 text-xs font-medium transition-colors",
+                    className={cn("flex-auto whitespace-nowrap rounded px-1.5 py-1.5 text-xs font-medium transition-colors",
                       filtroEfetivo === f.valor ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                     {f.rotulo}
                   </button>
