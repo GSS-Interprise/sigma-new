@@ -26,8 +26,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Timeout de inatividade (60 minutos) — subiu de 30 em 18/08 a pedido da operação,
   // que caía no meio do expediente ao sair da tela para atender telefone.
   const INACTIVITY_TIMEOUT = 60 * 60 * 1000;
-  // Sócios (papel diretoria) e o Raul: 48 h sem uso antes de cair (Raul, 02/12/2026, pedido do Heron na reunião de 01/12).
-  const INACTIVITY_TIMEOUT_LONGA = 48 * 60 * 60 * 1000;
+  // Sócios (papel diretoria) e o Raul: 72 h sem uso antes de cair (Raul, 02/12/2026, pedido do Heron na reunião de 01/12).
+  // Era 48 h; sexta 18 h a segunda 8 h são ~62 h e o sócio caía no domingo à noite (03/12).
+  const INACTIVITY_TIMEOUT_LONGA = 72 * 60 * 60 * 1000;
   // Aviso antes de derrubar: a queixa da equipe era cair "sem qualquer aviso prévio".
   const AVISO_ANTES = 3 * 60 * 1000;
   // Duração máxima da sessão (13 horas) - força login diário
@@ -156,7 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  // Sócios (papel diretoria) e o Raul só caem depois de 48 h sem uso e não têm o limite de 13 h: deixam o Sigma aberto
+  // Sócios (papel diretoria) e o Raul só caem depois de 72 h sem uso e não têm o limite de 13 h: deixam o Sigma aberto
   // no PC da empresa e no fim de semana acompanham de longe (reunião com Heron e Ramone, 01/12/2026). Os demais: 1 h / 13 h.
   // null = ainda não sabe: nenhum timer começa até saber, para não derrubar um sócio no carregamento.
   const [sessaoLonga, setSessaoLonga] = useState<boolean | null>(null);

@@ -175,6 +175,23 @@ export default function PainelConversas() {
     return g;
   }, [visiveis, agora]);
 
+  // Heron (01/12): "se o Danilo demorar 6 h, tem que aparecer". Por pessoa: conversas que passaram da meta do contato
+  // esperando por ela, e a espera mais longa. Só gente (Zenvia, "Sem dono" e situações como "Médico do quadro" ficam fora;
+  // lead sem dono já aparece em "Lead quente sem dono").
+  const devendo = useMemo(() => {
+    const m = new Map<string, { qtd: number; maior: number }>();
+    for (const c of todas) {
+      if (!c.esperando_desde || c.ia_atuando) continue;
+      const e = espera(c);
+      if (e < c.meta_min) continue;
+      const quem = donoDe(c);
+      if (quem === "Zenvia" || quem === "Sem dono") continue;
+      const v = m.get(quem) ?? { qtd: 0, maior: 0 };
+      m.set(quem, { qtd: v.qtd + 1, maior: Math.max(v.maior, e) });
+    }
+    return [...m.entries()].map(([quem, v]) => ({ quem, ...v })).sort((a, b) => b.maior - a.maior || a.quem.localeCompare(b.quem));
+  }, [todas, agora]);
+
   const kpis = [
     { rotulo: "Urgentes", valor: todas.filter(urgente).length, cor: "text-red-700", filtro: "urgentes" as Filtro },
     { rotulo: "Esperando resposta", valor: todas.filter((c) => c.esperando_desde).length, cor: "text-amber-700", filtro: "esperando" as Filtro },
@@ -203,6 +220,27 @@ export default function PainelConversas() {
             </button>
           ))}
         </div>
+
+        {!painel.isLoading && devendo.length > 0 && (
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-sm font-medium">Devendo resposta</span>
+            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-0.5">
+              {devendo.map((d) => {
+                const ativo = dono === d.quem && filtro === "esperando";
+                return (
+                  <button key={d.quem} type="button" title={`${d.quem}: ${d.qtd} ${d.qtd === 1 ? "conversa passou" : "conversas passaram"} da meta. Clique para ver.`}
+                    onClick={() => { if (ativo) { setDono("todos"); setFiltro("todas"); } else { setDono(d.quem); setFiltro("esperando"); } }}
+                    className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 text-sm transition-colors hover:bg-muted",
+                      ativo && "border-primary ring-1 ring-primary")}>
+                    <span className="font-medium">{d.quem.split(" ")[0]}</span>
+                    <span className="tabular-nums text-muted-foreground">{d.qtd}</span>
+                    <span className={cn("tabular-nums", d.maior >= 6 * 60 ? "font-semibold text-red-700" : "text-amber-700")}>{tempoCurto(d.maior)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           {FILTROS.map((f) => (
