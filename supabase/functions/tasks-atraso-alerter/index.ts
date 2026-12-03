@@ -95,12 +95,14 @@ async function processarAlertas(
     porDono.get(key)!.push(t);
   }
 
-  // Pega admins pra notificar sobre tasks sem dono
+  // Pega admins pra notificar sobre tasks sem dono. Diretoria fora (Ramone, 02/12/2026: o resumo "999 tasks sem dono"
+  // todo dia era spam no sino dos sócios; quem distribui as tasks é a operação).
   const { data: admins } = await supabase
     .from("user_roles")
-    .select("user_id")
-    .eq("role", "admin");
-  const adminIds: string[] = (admins ?? []).map((a: any) => a.user_id);
+    .select("user_id, role")
+    .in("role", ["admin", "diretoria"]);
+  const diretoria = new Set((admins ?? []).filter((a: any) => a.role === "diretoria").map((a: any) => a.user_id));
+  const adminIds: string[] = [...new Set((admins ?? []).filter((a: any) => a.role === "admin" && !diretoria.has(a.user_id)).map((a: any) => a.user_id as string))];
 
   const hoje = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   const alertasParaInserir: any[] = [];
