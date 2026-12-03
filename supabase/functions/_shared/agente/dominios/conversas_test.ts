@@ -1,5 +1,5 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { casarNumeros, conversas, filtrarNumeros, escolherPessoa, gerarCodigo, grupoPendente, hashCodigo, janelaAberta, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
+import { casarNumeros, conversas, devedores, donoPainel, filtrarNumeros, escolherPessoa, gerarCodigo, grupoPendente, hashCodigo, janelaAberta, type LinhaPainel, lerPeriodo, nomePendente, quando, remetente, textoMensagem } from "./conversas.ts";
 import { ErroFerramenta } from "../tipos.ts";
 import { validarRegistro } from "../registro.ts";
 
@@ -101,6 +101,29 @@ Deno.test("grupoPendente: lead quente sem dono vem antes; IA atuando e última n
   assertEquals(grupoPendente({ ...linhaBase, resultado: "interessado", assumido_por: "Bruno" }, new Date("2026-12-01T13:00:00Z")), "urgentes");
   assertEquals(grupoPendente({ ...linhaBase, ia_atuando: true }, new Date("2026-12-01T13:00:00Z")), null);
   assertEquals(grupoPendente({ ...linhaBase, esperando_desde: null, ultima_nossa: true }, new Date("2026-12-01T13:00:00Z")), null);
+});
+// ---- conversas_devendo (03/12/2026): a faixa "Devendo resposta" do Painel ----
+Deno.test("donoPainel: quem assumiu; situação (Médico do quadro, Respondido por...) volta ao dono do número", () => {
+  assertEquals(donoPainel({ ...linhaBase, assumido_por: "Bruno" }), "Bruno");
+  assertEquals(donoPainel({ ...linhaBase, assumido_por: "Médico do quadro" }), "Carla");
+  assertEquals(donoPainel({ ...linhaBase, assumido_por: "Respondido por Josi" }), "Carla");
+  assertEquals(donoPainel({ ...linhaBase, dono_numero: null }), "Sem dono");
+  assertEquals(donoPainel({ ...linhaBase, dono_numero: null, fonte: "zenvia" }), "Zenvia");
+});
+Deno.test("devedores: só passou da meta, sem IA, sem Zenvia/Sem dono; ordem pela espera mais longa", () => {
+  const agora = new Date("2026-12-01T14:00:00Z");
+  const ls: LinhaPainel[] = [
+    { ...linhaBase, conversation_id: "a", esperando_desde: "2026-12-01T13:55:00Z" }, // 5 min < meta 10: fora
+    { ...linhaBase, conversation_id: "b", esperando_desde: "2026-12-01T13:00:00Z" }, // Carla 60 min
+    { ...linhaBase, conversation_id: "c", esperando_desde: "2026-12-01T12:00:00Z", assumido_por: "Bruno" }, // Bruno 120
+    { ...linhaBase, conversation_id: "d", esperando_desde: "2026-12-01T10:00:00Z", ia_atuando: true }, // IA: fora
+    { ...linhaBase, conversation_id: "e", esperando_desde: "2026-12-01T10:00:00Z", dono_numero: null }, // sem dono: fora
+    { ...linhaBase, conversation_id: "f", esperando_desde: "2026-12-01T13:30:00Z" }, // Carla 30
+  ];
+  assertEquals(devedores(ls, agora), [
+    { quem: "Bruno", qtd: 1, maior_min: 120, desde: "2026-12-01T12:00:00Z" },
+    { quem: "Carla", qtd: 2, maior_min: 60, desde: "2026-12-01T13:00:00Z" },
+  ]);
 });
 Deno.test("nomePendente: telefone nunca sai inteiro", () => {
   assertEquals(nomePendente({ ...linhaBase, contato_nome: "+5547999990009" }), "contato final 0009");

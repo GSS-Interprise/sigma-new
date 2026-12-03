@@ -1,6 +1,6 @@
 {
   "dominio": "conversas",
-  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). Só períodos FECHADOS (ontem, ou até 20/11 na leitura de uma conversa fixa): o mesmo fato dá o mesmo hash e o texto usa hora absoluta (dd/mm hh:mm), nunca 'há X min'. A paridade refaz as contagens em SQL direto sobre sigzap_messages (sem passar por agente_conversas_base), com a mesma regra de números: Chakra cadastrado em Números WhatsApp com uso prospeccao, escalas, clientes, financeiro, ambulatorio ou radiologia (pessoal nunca). O domínio nasce sem papel; o token da bateria (origem 'bateria') vê todos os domínios ativos. Sem nome nem telefone de contato aqui (LGPD): só o id de uma conversa. conversas_pendentes (01/12) é ao vivo: a paridade refaz os grupos sobre conversas_painel_base, a mesma base da tela.",
+  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). Só períodos FECHADOS (ontem, ou até 20/11 na leitura de uma conversa fixa): o mesmo fato dá o mesmo hash e o texto usa hora absoluta (dd/mm hh:mm), nunca 'há X min'. A paridade refaz as contagens em SQL direto sobre sigzap_messages (sem passar por agente_conversas_base), com a mesma regra de números: Chakra cadastrado em Números WhatsApp com uso prospeccao, escalas, clientes, financeiro, ambulatorio ou radiologia (pessoal nunca). O domínio nasce sem papel; o token da bateria (origem 'bateria') vê todos os domínios ativos. Sem nome nem telefone de contato aqui (LGPD): só o id de uma conversa. conversas_pendentes (01/12) é ao vivo: a paridade refaz os grupos sobre conversas_painel_base, a mesma base da tela. conversas_devendo (03/12) é ao vivo: a paridade refaz a faixa Devendo resposta do Painel sobre conversas_painel_base (dono = quem assumiu, fora as situações; senão o dono do número).",
   "casos": [
     {
       "nome": "conversas_ontem",
@@ -75,6 +75,17 @@
       "ferramenta": "sigma_guia",
       "argumentos": {
         "dominio": "conversas"
+      }
+    },
+    {
+      "nome": "conversas_devendo",
+      "pergunta": "Quem está devendo resposta e há quanto tempo?",
+      "ferramenta": "conversas_devendo",
+      "argumentos": {},
+      "texto_ao_vivo": true,
+      "paridade": {
+        "conversas": "with b as (select *, coalesce(case when nullif(assumido_por, '') is not null and not (assumido_por ~ '^(Encerrada pela IA|Respondido por|Nada a responder)' or assumido_por in ('Médico do quadro', 'IA atendendo')) then assumido_por end, nullif(dono_numero, ''), case when fonte = 'zenvia' then 'Zenvia' else 'Sem dono' end) as dono from conversas_painel_base(14)), d as (select dono from b where esperando_desde is not null and not ia_atuando and esperando_desde <= now() - make_interval(mins => meta_min) and dono not in ('Zenvia', 'Sem dono')) select count(*) from d",
+        "pessoas": "with b as (select *, coalesce(case when nullif(assumido_por, '') is not null and not (assumido_por ~ '^(Encerrada pela IA|Respondido por|Nada a responder)' or assumido_por in ('Médico do quadro', 'IA atendendo')) then assumido_por end, nullif(dono_numero, ''), case when fonte = 'zenvia' then 'Zenvia' else 'Sem dono' end) as dono from conversas_painel_base(14)), d as (select dono from b where esperando_desde is not null and not ia_atuando and esperando_desde <= now() - make_interval(mins => meta_min) and dono not in ('Zenvia', 'Sem dono')) select count(distinct dono) from d"
       }
     }
   ]
