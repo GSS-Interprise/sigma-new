@@ -232,7 +232,7 @@ export default function PainelConversas() {
                     onClick={() => { if (ativo) { setDono("todos"); setFiltro("todas"); } else { setDono(d.quem); setFiltro("esperando"); } }}
                     className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 text-sm transition-colors hover:bg-muted",
                       ativo && "border-primary ring-1 ring-primary")}>
-                    <span className="font-medium">{d.quem.split(" ")[0]}</span>
+                    <span className="font-medium capitalize">{d.quem.split(" ")[0]}</span>
                     <span className="tabular-nums text-muted-foreground">{d.qtd}</span>
                     <span className={cn("tabular-nums", d.maior >= 6 * 60 ? "font-semibold text-red-700" : "text-amber-700")}>{tempoCurto(d.maior)}</span>
                   </button>
