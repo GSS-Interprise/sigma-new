@@ -129,11 +129,15 @@ export default function Conversas() {
     prospeccao: todosNumeros.filter((n) => grupoDoNumero(n) === "prospeccao").reduce((s, n) => s + Number(n.nao_lidas || 0), 0),
     outros: todosNumeros.filter((n) => grupoDoNumero(n) === "outros").reduce((s, n) => s + Number(n.nao_lidas || 0), 0),
   }), [todosNumeros]);
-  const instanceIds = useMemo(() => (numeroSel ? [numeroSel] : numeros.map((n) => n.instance_id)), [numeroSel, numeros]);
-  // Ramone (03/12): buscar um médico procura em todas as conversas do número, não só no filtro ativo. Antes a busca
-  // ficava presa em "Precisa de resposta" (o padrão) e só achava quem estava esperando resposta.
+  // Ramone (03/12): buscar um médico procura em todas as conversas, não só no filtro ativo (antes ficava presa em
+  // "Precisa de resposta", o padrão). Sem número escolhido, a busca passa por cima da aba Prospecção/Outros: o número
+  // do Danilo fica em "Outros números" e a busca na aba Prospecção não achava nada.
   const buscando = buscaAplicada.trim().length >= 2;
   const filtroEfetivo: FiltroConversa = buscando ? "todas" : filtro;
+  const instanceIds = useMemo(
+    () => (numeroSel ? [numeroSel] : (buscando ? todosNumeros : numeros).map((n) => n.instance_id)),
+    [numeroSel, numeros, todosNumeros, buscando],
+  );
   const lista = useListaConversas(instanceIds, filtroEfetivo, buscaAplicada, user?.id || null);
   // Um médico, uma linha (Heron, 01/12): o mesmo telefone em vários números da GSS aparece uma vez só, na conversa
   // mais recente; ao abrir, a linha do tempo junta todos os números (conversa_unificada).
@@ -196,7 +200,8 @@ export default function Conversas() {
       }
     >
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-1 px-4 pt-2.5" role="tablist" aria-label="Tipo de número">
+        <div className="flex items-center gap-1 px-4 pt-2.5">
+          <div className="flex items-center gap-1" role="tablist" aria-label="Tipo de número">
           {GRUPOS.map((g) => (
             <button key={g.valor} type="button" role="tab" aria-selected={grupo === g.valor}
               onClick={() => { setGrupo(g.valor); setNumeroSel(null); setConversaId(null); }}
@@ -206,6 +211,10 @@ export default function Conversas() {
               {totais[g.valor] > 0 && <span className={cn(BADGE, grupo === g.valor && "bg-white/25")}>{totais[g.valor] > 999 ? "999+" : totais[g.valor]}</span>}
             </button>
           ))}
+          </div>
+          {/* Ramone (03/12): achar o número de uma pessoa (o do Danilo) pelo nome, sem saber em que aba ele está */}
+          <SeletorNumero numeros={todosNumeros} selecionado={numeroSel ? numeroPorInstancia.get(numeroSel) : undefined}
+            onSelecionar={(n) => { setGrupo(grupoDoNumero(n)); setNumeroSel(n.instance_id); setConversaId(null); }} />
         </div>
         <BarraNumeros numeros={numeros} carregando={carregandoNumeros} selecionado={numeroSel} total={totalNaoLidas}
           onSelecionar={(id) => { setNumeroSel(id); setConversaId(null); }} />
@@ -214,8 +223,14 @@ export default function Conversas() {
             <div className="space-y-2 border-b p-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar nome ou telefone" className="h-9 pl-9" />
+                <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar médico: nome ou telefone" className="h-9 pl-9" />
               </div>
+              {buscando && (
+                <p className="text-xs text-muted-foreground">
+                  {numeroSel ? `Buscando só no número ${fone(numeroPorInstancia.get(numeroSel)?.phone_e164)}.` : "Buscando em todos os números da GSS."}
+                  {numeroSel && <button type="button" onClick={() => setNumeroSel(null)} className="ml-1 font-medium text-primary hover:underline">Buscar em todos</button>}
+                </p>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 {FILTROS.map((f) => (
                   <button key={f.valor} type="button" onClick={() => { setFiltro(f.valor); setBusca(""); setBuscaAplicada(""); }}
@@ -231,7 +246,7 @@ export default function Conversas() {
                 <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Carregando conversas…</div>
               ) : conversas.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted-foreground">
-                  {buscando ? "Nenhuma conversa com esse nome ou telefone neste número." : filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
+                  {buscando ? (numeroSel ? "Nenhuma conversa com esse nome ou telefone neste número." : "Nenhuma conversa com esse nome ou telefone.") : filtro === "precisa_resposta" ? "Ninguém esperando resposta agora." : filtro === "sem_resposta" ? "Nenhum médico ficou sem resposta nos últimos 30 dias." : filtro === "nao_lidas" ? "Nenhuma conversa não lida." : "Nenhuma conversa aqui."}
                 </p>
               ) : (
                 <ul>
@@ -262,6 +277,54 @@ export default function Conversas() {
         </div>
       </div>
     </AppLayout>
+  );
+}
+
+const rotuloNumero = (n: NumeroConversa) => (n.uso === "financeiro" ? "Financeiro" : n.responsavel_nome || n.display_name || "Sem responsável");
+const semAcento = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+function SeletorNumero({ numeros, selecionado, onSelecionar }: {
+  numeros: NumeroConversa[]; selecionado?: NumeroConversa; onSelecionar: (n: NumeroConversa) => void;
+}) {
+  const [aberto, setAberto] = useState(false);
+  const [termo, setTermo] = useState("");
+  const t = semAcento(termo.trim());
+  const dig = termo.replace(/\D/g, "");
+  const lista = numeros
+    .filter((n) => !t || semAcento(rotuloNumero(n)).includes(t) || (dig.length >= 2 && n.phone_e164.replace(/\D/g, "").includes(dig)))
+    .sort((a, b) => rotuloNumero(a).localeCompare(rotuloNumero(b), "pt-BR"));
+  return (
+    <Popover open={aberto} onOpenChange={(v) => { setAberto(v); if (!v) setTermo(""); }}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" className="ml-auto h-8 max-w-[260px] gap-1.5">
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{selecionado ? `${rotuloNumero(selecionado)} · ${fone(selecionado.phone_e164)}` : "Achar número por pessoa"}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0">
+        <div className="border-b p-2">
+          <Input autoFocus value={termo} onChange={(e) => setTermo(e.target.value)} placeholder="Nome da pessoa ou telefone" className="h-8" />
+        </div>
+        <ul className="max-h-72 overflow-y-auto py-1">
+          {lista.length === 0 && <li className="px-3 py-2 text-sm text-muted-foreground">Nenhum número com esse nome.</li>}
+          {lista.map((n) => (
+            <li key={n.instance_id}>
+              <button type="button" onClick={() => { onSelecionar(n); setAberto(false); setTermo(""); }}
+                className={cn("flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-muted",
+                  selecionado?.instance_id === n.instance_id && "bg-primary/10")}>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium">{rotuloNumero(n)}</span>
+                  <span className="block text-xs tabular-nums text-muted-foreground">
+                    {fone(n.phone_e164)} · {grupoDoNumero(n) === "prospeccao" ? "Prospecção" : "Outros números"}
+                  </span>
+                </span>
+                {Number(n.nao_lidas || 0) > 0 && <span className={BADGE}>{Number(n.nao_lidas) > 999 ? "999+" : n.nao_lidas}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 
