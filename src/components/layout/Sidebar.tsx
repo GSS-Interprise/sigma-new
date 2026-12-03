@@ -31,7 +31,9 @@ import {
   Sparkles,
  Timer,
   LayoutGrid,
-  FolderCheck } from "lucide-react";
+  FolderCheck,
+  UserPlus,
+  ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -59,6 +61,7 @@ type NavItem = {
   diretoria?: boolean; // admin ou diretoria (os sócios da GSS)
   captacao?: CaptacaoPermission; // além do módulo, exige esta permissão de captação (admin passa)
   algumModulo?: Modulo[]; // aparece para quem visualiza QUALQUER um destes módulos
+  externo?: boolean; // outro sistema: abre em nova aba (href absoluto)
 };
 
 type NavGroup = {
@@ -116,6 +119,8 @@ const navigationGroups: NavGroup[] = [
       { name: "BI", href: "/bi", icon: BarChart3, modulo: "bi" },
       { name: "Atividades de Campo", href: "/atividades-campo", icon: Footprints, adminOrLeader: true },
       { name: "Financeiro", href: "/financeiro", icon: DollarSign, modulo: "financeiro" },
+      // RH mora no Talentos GSS (outro sistema, outro banco: login proprio). Por ora so socios e admin.
+      { name: "RH (Talentos)", href: "https://talentosgss.com/painel", icon: UserPlus, diretoria: true, externo: true },
       // Oculto do menu em 24/11 (Raul: pouco usado); a rota continua valendo por URL.
       // { name: "Aprovações", href: "/financeiro/aprovacoes", icon: ClipboardCheck, modulo: "financeiro" },
       // Oculto do menu em 24/11 (Raul: pouco usado); a rota continua valendo por URL.
@@ -160,12 +165,14 @@ export function Sidebar() {
 
   const renderItem = (item: NavItem) => {
     const isActive = location.pathname + location.search === item.href || location.pathname === item.href;
+    // Sistema externo vai em <a> comum: o Link do router trataria o endereço como rota interna.
+    const Alvo = (item.externo ? "a" : Link) as any;
     return (
       <SidebarMenuItem key={item.name} className={cn(!open && "flex justify-center")}>
         <SidebarMenuButton asChild isActive={isActive}>
-          <Link
-            to={item.href}
-            title={item.name}
+          <Alvo
+            {...(item.externo ? { href: item.href, target: "_blank", rel: "noopener noreferrer" } : { to: item.href })}
+            title={item.externo ? `${item.name} (abre em nova aba)` : item.name}
             className={cn(
               "flex items-center rounded-lg py-2.5 text-sm font-medium transition-colors",
               open ? "gap-3 px-3 justify-start w-full" : "justify-center w-10 h-10 p-0",
@@ -175,8 +182,9 @@ export function Sidebar() {
             )}
           >
             <item.icon className="h-5 w-5 flex-shrink-0" />
-            {open && <span>{item.name}</span>}
-          </Link>
+            {open && <span className="flex-1">{item.name}</span>}
+            {open && item.externo && <ExternalLink className="h-3.5 w-3.5 flex-shrink-0 opacity-60" aria-hidden="true" />}
+          </Alvo>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
