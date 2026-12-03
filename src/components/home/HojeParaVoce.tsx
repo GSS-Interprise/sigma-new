@@ -81,7 +81,8 @@ export function HojeParaVoce({
 
   const abertas = useMemo(() => {
     const m = new Map<string, DemandaTarefa>();
-    [...enviadas, ...paraMim].forEach((t) => m.set(t.id, t));
+    // Tarefa pessoal tem o bloco próprio na Home (MinhasTarefasPessoais): aqui ficaria repetida.
+    [...enviadas, ...paraMim].filter((t) => t.escopo !== "pessoal").forEach((t) => m.set(t.id, t));
     return ordenarAbertas(Array.from(m.values()));
   }, [enviadas, paraMim]);
 

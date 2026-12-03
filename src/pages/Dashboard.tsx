@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { HojeParaVoce } from "@/components/home/HojeParaVoce";
+import { MinhasTarefasPessoais } from "@/components/home/MinhasTarefasPessoais";
 import { SuaSemana } from "@/components/home/SuaSemana";
 import { PendenciasAgrupadas } from "@/components/home/PendenciasAgrupadas";
 import { NovaDemandaDialog } from "@/components/demandas/NovaDemandaDialog";
@@ -135,7 +136,10 @@ export default function Dashboard() {
             {/* 1280+ px: lista à esquerda, semana e pendências à direita. Abaixo disso a lista ocupa a largura toda
                 (em 1024 os títulos cortavam) e semana e pendências ficam lado a lado embaixo. */}
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-              <HojeParaVoce onAbrir={abrirDetalheTarefa} onVerTodas={() => setActiveTab("kanban")} />
+              <div className="grid min-w-0 grid-cols-1 items-start gap-4">
+                <HojeParaVoce onAbrir={abrirDetalheTarefa} onVerTodas={() => setActiveTab("kanban")} />
+                <MinhasTarefasPessoais />
+              </div>
               <div className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-1">
                 <SuaSemana onAbrirTarefa={abrirDetalheTarefa} />
                 <PendenciasAgrupadas onAbrirTarefa={abrirDetalheTarefa} />
