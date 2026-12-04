@@ -60,6 +60,8 @@ export function WorkspaceArea() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedPasta, setSelectedPasta] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  // Filtro por tag (Ramone, 04/12/2026: "pra eu ver o que é olhando pela tag, filtrar").
+  const [tagFiltro, setTagFiltro] = useState<string | null>(null);
   const [notaDialogOpen, setNotaDialogOpen] = useState(false);
   const [pastaDialogOpen, setPastaDialogOpen] = useState(false);
   const [editingNota, setEditingNota] = useState<any>(null);
@@ -166,10 +168,22 @@ export function WorkspaceArea() {
     },
   });
 
+  // Tags das notas da vista atual, a mais usada primeiro; a tag é comparada sem diferenciar maiúscula.
+  const tagsDisponiveis = (() => {
+    const cont = new Map<string, { nome: string; n: number }>();
+    for (const nota of notas as any[]) for (const tag of (nota.tags || []) as string[]) {
+      const k = tag.toLowerCase();
+      const atual = cont.get(k);
+      cont.set(k, { nome: atual?.nome ?? tag, n: (atual?.n ?? 0) + 1 });
+    }
+    return [...cont.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome));
+  })();
+
   const filteredNotas = notas.filter((nota: any) =>
+    (!tagFiltro || nota.tags?.some((tag: string) => tag.toLowerCase() === tagFiltro.toLowerCase())) && (
     nota.titulo.toLowerCase().includes(searchTerm.toLowerCase()) ||
     nota.conteudo?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    nota.tags?.some((tag: string) => tag.toLowerCase().includes(searchTerm.toLowerCase()))
+    nota.tags?.some((tag: string) => tag.toLowerCase().includes(searchTerm.toLowerCase())))
   );
 
   const getIconComponent = (iconId: string) => {
@@ -231,6 +245,29 @@ export function WorkspaceArea() {
           </Button>
         </div>
       </div>
+
+      {tagsDisponiveis.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Filtrar por tag">
+          <span className="text-sm text-muted-foreground">Tags:</span>
+          {tagsDisponiveis.map(({ nome, n }) => {
+            const ativa = tagFiltro?.toLowerCase() === nome.toLowerCase();
+            return (
+              <button key={nome} type="button" aria-pressed={ativa}
+                onClick={() => setTagFiltro(ativa ? null : nome)}
+                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  ativa ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted'
+                }`}>
+                {nome} <span className="tabular-nums opacity-70">{n}</span>
+              </button>
+            );
+          })}
+          {tagFiltro && (
+            <button type="button" onClick={() => setTagFiltro(null)} className="text-xs font-medium text-primary hover:underline">
+              Limpar filtro
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-1 gap-4 min-h-0">
         {/* Sidebar - Pastas */}
@@ -394,7 +431,9 @@ export function WorkspaceArea() {
 
                         <div className="flex flex-wrap gap-1 mb-3">
                           {nota.tags?.slice(0, 3).map((tag: string, idx: number) => (
-                            <Badge key={idx} variant="outline" className="text-xs">
+                            <Badge key={idx} variant="outline" className="text-xs cursor-pointer hover:bg-muted"
+                              title="Ver só as notas com esta tag"
+                              onClick={(e) => { e.stopPropagation(); setTagFiltro(tag); }}>
                               {tag}
                             </Badge>
                           ))}
