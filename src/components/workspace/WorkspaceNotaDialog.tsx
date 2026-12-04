@@ -34,6 +34,8 @@ interface ChecklistItem {
   texto: string;
   concluido: boolean;
   ordem: number;
+  /** O que foi combinado sobre o item (pauta de reunião); aparece separado do texto da pauta. */
+  combinado: string;
 }
 
 interface AnexoItem {
@@ -127,6 +129,7 @@ export function WorkspaceNotaDialog({
         texto: item.texto,
         concluido: item.concluido,
         ordem: item.ordem,
+        combinado: item.combinado ?? "",
       })));
       setDataInitialized(prev => ({ ...prev, checklist: true }));
     }
@@ -199,16 +202,22 @@ export function WorkspaceNotaDialog({
           }
         }
 
+        // Item digitado sem Enter nem "+" entra também (mesmo caso da tag).
+        const itemPendente = novoChecklistItem.trim();
+        const itens = itemPendente
+          ? [...checklist, { id: `new-${Date.now()}`, texto: itemPendente, concluido: false, ordem: checklist.length, combinado: "" }]
+          : checklist;
         // Upsert checklist items
-        for (const item of checklist) {
+        for (const item of itens) {
+          const combinado = item.combinado.trim() || null;
           if (item.id.startsWith('new-')) {
             await supabase
               .from('user_notas_checklist')
-              .insert({ nota_id: notaId, texto: item.texto, concluido: item.concluido, ordem: item.ordem });
+              .insert({ nota_id: notaId, texto: item.texto, concluido: item.concluido, ordem: item.ordem, combinado } as never);
           } else {
             await supabase
               .from('user_notas_checklist')
-              .update({ texto: item.texto, concluido: item.concluido, ordem: item.ordem })
+              .update({ texto: item.texto, concluido: item.concluido, ordem: item.ordem, combinado } as never)
               .eq('id', item.id);
           }
         }
@@ -295,19 +304,21 @@ export function WorkspaceNotaDialog({
     setTags(tags.filter(t => t !== tag));
   };
 
-  const handleAddChecklistItem = () => {
-    if (novoChecklistItem.trim()) {
-      setChecklist([
-        ...checklist,
-        {
-          id: `new-${Date.now()}`,
-          texto: novoChecklistItem.trim(),
-          concluido: false,
-          ordem: checklist.length,
-        },
-      ]);
-      setNovoChecklistItem("");
-    }
+  // Aceita várias linhas de uma vez: a pauta colada inteira vira um item por linha (marcadores "-", "•", "1." saem).
+  const adicionarItens = (texto: string) => {
+    const linhas = texto.split(/\r?\n/).map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+    if (!linhas.length) return;
+    const base = Date.now();
+    setChecklist((atual) => [
+      ...atual,
+      ...linhas.map((l, i) => ({ id: `new-${base}-${i}`, texto: l, concluido: false, ordem: atual.length + i, combinado: "" })),
+    ]);
+    setNovoChecklistItem("");
+  };
+  const handleAddChecklistItem = () => adicionarItens(novoChecklistItem);
+
+  const handleCombinado = (id: string, combinado: string) => {
+    setChecklist((atual) => atual.map((item) => (item.id === id ? { ...item, combinado } : item)));
   };
 
   const handleToggleChecklistItem = (id: string) => {
@@ -459,13 +470,15 @@ export function WorkspaceNotaDialog({
               </div>
               <div className="space-y-2">
                 {checklist.map((item) => (
-                  <div key={item.id} className="flex items-center gap-2 group">
+                  <div key={item.id} className="group">
+                  <div className="flex items-center gap-2">
                     <GripVertical className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100" />
                     <Checkbox
                       checked={item.concluido}
                       onCheckedChange={() => handleToggleChecklistItem(item.id)}
+                      aria-label={`Marcar ${item.texto}`}
                     />
-                    <span className={item.concluido ? "line-through text-muted-foreground flex-1" : "flex-1"}>
+                    <span className={item.concluido ? "line-through text-muted-foreground flex-1 min-w-0 break-words" : "flex-1 min-w-0 break-words"}>
                       {item.texto}
                     </span>
                     <Button
@@ -478,14 +491,28 @@ export function WorkspaceNotaDialog({
                       <Trash2 className="h-3 w-3" />
                     </Button>
                   </div>
+                  {/* O combinado fica com outra cor e fundo, para não se misturar com o texto da pauta. */}
+                  <Textarea
+                    value={item.combinado}
+                    onChange={(e) => handleCombinado(item.id, e.target.value)}
+                    placeholder="O que foi combinado…"
+                    aria-label={`O que foi combinado sobre ${item.texto}`}
+                    rows={1}
+                    className="ml-12 mt-1 min-h-8 w-[calc(100%-3rem)] resize-y border-0 border-l-4 border-l-emerald-600 bg-emerald-50 py-1.5 text-sm text-emerald-900 placeholder:text-emerald-700/60 focus-visible:ring-1 focus-visible:ring-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-100"
+                  />
+                  </div>
                 ))}
               </div>
               <div className="flex gap-2">
                 <Input
                   value={novoChecklistItem}
                   onChange={(e) => setNovoChecklistItem(e.target.value)}
-                  placeholder="Novo item..."
+                  placeholder="Novo item, ou cole a pauta inteira (uma linha por item)"
                   onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddChecklistItem())}
+                  onPaste={(e) => {
+                    const colado = e.clipboardData.getData("text");
+                    if (colado.trim().includes("\n")) { e.preventDefault(); adicionarItens(colado); }
+                  }}
                 />
                 <Button type="button" variant="outline" size="icon" onClick={handleAddChecklistItem}>
                   <Plus className="h-4 w-4" />
