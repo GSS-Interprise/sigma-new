@@ -20,7 +20,9 @@ const EMPTY: any[] = [];
 export function useTarefasHoraAlerta() {
   const { user } = useAuth();
 
-  const hojeISO = new Date().toISOString().slice(0, 10);
+  // Dia local, não UTC: depois das 21h em Brasília o toISOString já é amanhã e a tarefa das 22h não avisava.
+  const agoraLocal = new Date();
+  const hojeISO = `${agoraLocal.getFullYear()}-${String(agoraLocal.getMonth() + 1).padStart(2, "0")}-${String(agoraLocal.getDate()).padStart(2, "0")}`;
   const [pendentes, setPendentes] = useState<TarefaHoraAlerta[]>([]);
 
   const { data } = useQuery({

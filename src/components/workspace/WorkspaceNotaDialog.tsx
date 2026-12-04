@@ -151,12 +151,16 @@ export function WorkspaceNotaDialog({
       if (!userData.user) throw new Error("Não autenticado");
 
       let notaId = nota?.id;
+      // Tag digitada sem Enter nem "+" entra também: a Ramone (04/12/2026) escreveu "Importante", salvou, e a tag
+      // sumiu, porque só o Enter/"+" passava o texto do campo para a lista.
+      const pendente = novaTag.trim();
+      const tagsFinal = pendente && !tags.includes(pendente) ? [...tags, pendente] : tags;
 
       if (notaId) {
         // Atualizar
         const { error } = await supabase
           .from('user_notas')
-          .update({ titulo, conteudo, tags })
+          .update({ titulo, conteudo, tags: tagsFinal })
           .eq('id', notaId);
         if (error) throw error;
       } else {
@@ -168,7 +172,7 @@ export function WorkspaceNotaDialog({
             pasta_id: pastaId || null,
             titulo,
             conteudo,
-            tags,
+            tags: tagsFinal,
           })
           .select()
           .single();

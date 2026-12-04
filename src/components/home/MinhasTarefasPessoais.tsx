@@ -39,6 +39,7 @@ export function MinhasTarefasPessoais() {
   const qc = useQueryClient();
   const [titulo, setTitulo] = useState("");
   const [data, setData] = useState("");
+  const [hora, setHora] = useState("");
   const [editando, setEditando] = useState<string | null>(null);
   const [rascunho, setRascunho] = useState("");
   const [todas, setTodas] = useState(false);
@@ -75,10 +76,12 @@ export function MinhasTarefasPessoais() {
       const { error } = await supabase.from("worklist_tarefas").insert({
         modulo: "demandas", titulo: t, status: "aberta", tipo: "tarefa", escopo: "pessoal", urgencia: "media",
         prioridade: "media", created_by: user!.id, responsavel_id: user!.id, data_limite: data || null,
+        // Com hora, o aviso de "tarefa chegando" (AlertaTarefasHoraModal) abre 15 min antes; hora sem data não avisa.
+        data_limite_hora: data && hora ? hora : null,
       } as never);
       if (error) throw error;
     },
-    onSuccess: () => { setTitulo(""); setData(""); atualizar(); },
+    onSuccess: () => { setTitulo(""); setData(""); setHora(""); atualizar(); },
     onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
   });
 
@@ -127,6 +130,9 @@ export function MinhasTarefasPessoais() {
           placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
         <Input type="date" value={data} onChange={(e) => setData(e.target.value)} aria-label="Data (opcional)"
           className="h-9 w-[150px] shrink-0" />
+        <Input type="time" value={hora} onChange={(e) => setHora(e.target.value)} disabled={!data}
+          aria-label="Hora do aviso (opcional)" title={data ? "Com hora, o Sigma avisa 15 minutos antes" : "Escolha a data para pôr hora"}
+          className="h-9 w-[110px] shrink-0" />
         <Button type="submit" size="sm" className="h-9 shrink-0 gap-1" disabled={!podeCriar}>
           <Plus className="h-4 w-4" /> {criar.isPending ? "Anotando…" : "Anotar"}
         </Button>
@@ -169,7 +175,7 @@ export function MinhasTarefasPessoais() {
                   title="Mudar a data">
                   {p.texto}
                   <input type="date" value={t.data_limite ?? ""} aria-label={`Data de ${t.titulo}`}
-                    onChange={(e) => alterar.mutate({ id: t.id, patch: { data_limite: e.target.value || null } })}
+                    onChange={(e) => alterar.mutate({ id: t.id, patch: e.target.value ? { data_limite: e.target.value } : { data_limite: null, data_limite_hora: null } })}
                     className="absolute inset-0 cursor-pointer opacity-0" />
                 </label>
                 <button type="button" onClick={() => apagar(t)} aria-label={`Apagar ${t.titulo}`} title="Apagar"
