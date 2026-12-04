@@ -89,7 +89,7 @@ export function SuaSemana({ onAbrirTarefa }: { onAbrirTarefa: (id: string) => vo
             const hoje = isToday(dia);
             return (
               <li key={dia.toISOString()} className="flex gap-3 py-2">
-                <div className={cn("w-11 shrink-0 text-center", hoje ? "text-primary" : "text-muted-foreground")}>
+                <div className={cn("w-12 shrink-0 text-center", hoje ? "text-primary" : "text-muted-foreground")}>
                   <b className={cn("block text-base tabular-nums leading-5", hoje ? "text-primary" : "text-foreground")}>
                     {format(dia, "dd")}
                   </b>

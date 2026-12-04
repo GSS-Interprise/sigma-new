@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { parseLocalDate } from "@/lib/dateUtils";
+import { CHAVE_TAREFAS_PESSOAIS, REPETE, explicarAviso, hojeLocal, useCriarTarefaPessoal, type Repete } from "@/hooks/useTarefaPessoal";
 
 // Tarefas pessoais na Home (Ramone, 02/12/2026: "às vezes vou colocar 'Desligar fulano'; isso não pode aparecer
 // para outros"). Demanda com escopo 'pessoal': só quem criou vê e mexe, nem o admin (RLS em
@@ -22,16 +23,9 @@ import { parseLocalDate } from "@/lib/dateUtils";
 // (worklist_tarefa_recorrencias, escopo 'pessoal', só o dono vê). A edge gerar-tarefas-recorrentes cria uma tarefa
 // por dia para os próximos 30 dias; aqui aparece só a de hoje (ou a próxima), e a dos dias que passaram some.
 type Pessoal = { id: string; titulo: string; data_limite: string | null; data_limite_hora: string | null; created_at: string; recorrencia_id: string | null };
-type Repete = "nao" | "diaria" | "uteis" | "semanal";
 type Recorrencia = { id: string; frequencia: string; dias_semana: number[] | null };
 
-const REPETE: Record<Repete, string> = { nao: "Não repete", diaria: "Todo dia", uteis: "Dias úteis", semanal: "Toda semana" };
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
-
-function hojeLocal(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 function rotuloRepete(r: Recorrencia | undefined): string {
   if (!r) return "Repete";
@@ -43,7 +37,7 @@ function rotuloRepete(r: Recorrencia | undefined): string {
 }
 
 const VISIVEIS = 8;
-const CHAVE = ["tarefas-pessoais"];
+const CHAVE = CHAVE_TAREFAS_PESSOAIS;
 
 function prazo(t: Pessoal): { texto: string; atrasada: boolean } {
   if (!t.data_limite) return { texto: "Sem data", atrasada: false };
@@ -116,35 +110,12 @@ export function MinhasTarefasPessoais() {
     onSuccess: atualizar,
     onError: (e: Error) => toast.error(e.message || "Não deu para salvar."),
   });
-  const criar = useMutation({
-    mutationFn: async () => {
-      const t = titulo.replace(/\s+/g, " ").trim();
-      if (repete !== "nao") {
-        // Repetir sempre tem hora (é o lembrete); sem data começa hoje.
-        const inicio = data || hojeLocal();
-        const dow = (parseLocalDate(inicio) ?? new Date()).getDay();
-        const { data: rec, error } = await supabase.from("worklist_tarefa_recorrencias" as never).insert({
-          titulo: t, tipo: "tarefa", urgencia: "media", escopo: "pessoal", setor_destino_id: null, created_by: user!.id,
-          frequencia: repete === "diaria" ? "diaria" : "semanal",
-          dias_semana: repete === "uteis" ? [1, 2, 3, 4, 5] : repete === "semanal" ? [dow] : [],
-          proxima_geracao: inicio, hora: hora || "09:00", duracao_min: 15, participantes: [], checklist_template: [], ativo: true,
-        } as never).select("id").single();
-        if (error) throw error;
-        const { error: eGer } = await supabase.functions.invoke("gerar-tarefas-recorrentes", { body: { recorrencia_id: (rec as { id: string }).id } });
-        if (eGer) throw eGer;
-        return;
-      }
-      const { error } = await supabase.from("worklist_tarefas").insert({
-        modulo: "demandas", titulo: t, status: "aberta", tipo: "tarefa", escopo: "pessoal", urgencia: "media",
-        prioridade: "media", created_by: user!.id, responsavel_id: user!.id, data_limite: data || null,
-        // Com hora, o aviso de "tarefa chegando" (AlertaTarefasHoraModal) abre 15 min antes; hora sem data não avisa.
-        data_limite_hora: data && hora ? hora : null,
-      } as never);
-      if (error) throw error;
-    },
+  const criar = useCriarTarefaPessoal();
+  const anotar = () => criar.mutate({ titulo, data, hora, repete }, {
     onSuccess: () => {
-      if (repete !== "nao") toast.success(`Anotada: ${REPETE[repete].toLowerCase()}, com aviso às ${(hora || "09:00").slice(0, 5)}.`);
-      setTitulo(""); setData(""); setHora(""); setRepete("nao"); atualizar();
+      const aviso = explicarAviso({ data, hora, repete });
+      toast.success(aviso ? `Anotada. ${aviso}` : "Anotada.");
+      setTitulo(""); setData(""); setHora(""); setRepete("nao");
     },
     onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
   });
@@ -212,12 +183,20 @@ export function MinhasTarefasPessoais() {
         </span>
       </header>
 
+      {/* Duas linhas fixas (Ramone, 04/12: o botão caía sozinho na linha de baixo): o que fazer + Anotar em cima;
+          quando e se repete embaixo, com a frase do aviso para ela entender o que vai acontecer. */}
       <form
-        className="flex flex-wrap items-center gap-2 px-5 pb-3"
-        onSubmit={(e) => { e.preventDefault(); if (podeCriar) criar.mutate(); }}
+        className="space-y-2 px-5 pb-3"
+        onSubmit={(e) => { e.preventDefault(); if (podeCriar) anotar(); }}
       >
+        <div className="flex items-center gap-2">
         <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={200}
-          placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-[14rem] flex-1" />
+          placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
+        <Button type="submit" size="sm" className="h-9 shrink-0 gap-1" disabled={!podeCriar}>
+          <Plus className="h-4 w-4" /> {criar.isPending ? "Anotando…" : "Anotar"}
+        </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
         <Input type="date" value={data} onChange={(e) => mudarData(e.target.value)} aria-label="Data (opcional)"
           title={repete !== "nao" ? "Começa neste dia (vazio = hoje)" : undefined}
           className="h-9 w-[150px] shrink-0" />
@@ -232,9 +211,10 @@ export function MinhasTarefasPessoais() {
             {(Object.keys(REPETE) as Repete[]).map((k) => <SelectItem key={k} value={k}>{REPETE[k]}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Button type="submit" size="sm" className="h-9 shrink-0 gap-1" disabled={!podeCriar}>
-          <Plus className="h-4 w-4" /> {criar.isPending ? "Anotando…" : "Anotar"}
-        </Button>
+        {explicarAviso({ data, hora, repete }) && (
+          <span className="text-xs text-muted-foreground">{explicarAviso({ data, hora, repete })}</span>
+        )}
+        </div>
       </form>
 
       {isLoading && (

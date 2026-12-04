@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,8 +15,10 @@ import {
   Trash2, 
   CheckSquare,
   GripVertical,
-  Upload
+  Upload,
+  Maximize2
 } from "lucide-react";
+import { VirarTarefaPopover } from "./VirarTarefaPopover";
 import { supabase } from "@/integrations/supabase/client";
 import { TagCorPicker } from "./TagCorPicker";
 import { useTagCores } from "@/hooks/useTagCores";
@@ -29,6 +31,8 @@ interface WorkspaceNotaDialogProps {
   nota?: any;
   pastaId?: string | null;
   onSuccess?: () => void;
+  /** Abre a pauta (checklist) em tela cheia para usar na reunião; a nota é salva antes. */
+  onAbrirPauta?: (nota: { id: string; titulo: string }) => void;
 }
 
 interface ChecklistItem {
@@ -52,8 +56,10 @@ export function WorkspaceNotaDialog({
   onOpenChange, 
   nota, 
   pastaId,
-  onSuccess 
+  onSuccess,
+  onAbrirPauta
 }: WorkspaceNotaDialogProps) {
+  const abrindoPauta = useRef(false);
   const queryClient = useQueryClient();
   const [titulo, setTitulo] = useState("");
   const [conteudo, setConteudo] = useState("");
@@ -287,7 +293,7 @@ export function WorkspaceNotaDialog({
         queryClient.invalidateQueries({ queryKey: ['nota-checklist', nota.id] });
         queryClient.invalidateQueries({ queryKey: ['nota-anexos', nota.id] });
       }
-      toast.success(nota ? "Nota atualizada!" : "Nota criada!");
+      if (!abrindoPauta.current) toast.success(nota ? "Nota atualizada!" : "Nota criada!");
       onOpenChange(false);
       onSuccess?.();
     },
@@ -397,6 +403,16 @@ export function WorkspaceNotaDialog({
     setAnexos(anexos.filter(a => a.id !== anexo.id));
   };
 
+  // Salva a nota (a pauta em tela cheia grava direto no banco e precisa da nota e dos itens já salvos) e abre a pauta.
+  const abrirPauta = () => {
+    if (!titulo.trim()) { toast.error("Dê um título à nota antes de abrir a pauta."); return; }
+    abrindoPauta.current = true;
+    saveMutation.mutate(undefined, {
+      onSuccess: (id) => { if (id) onAbrirPauta?.({ id, titulo: titulo.trim() }); },
+      onSettled: () => { abrindoPauta.current = false; },
+    });
+  };
+
   const checklistProgress = checklist.length > 0
     ? Math.round((checklist.filter(c => c.concluido).length / checklist.length) * 100)
     : 0;
@@ -464,13 +480,21 @@ export function WorkspaceNotaDialog({
               <div className="flex items-center justify-between">
                 <Label className="flex items-center gap-2">
                   <CheckSquare className="h-4 w-4" />
-                  Checklist
+                  Checklist / pauta
                 </Label>
-                {checklist.length > 0 && (
-                  <span className="text-xs text-muted-foreground">
-                    {checklistProgress}% concluído
-                  </span>
-                )}
+                <div className="flex items-center gap-3">
+                  {checklist.length > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      {checklistProgress}% concluído
+                    </span>
+                  )}
+                  {onAbrirPauta && (
+                    <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" onClick={abrirPauta}
+                      disabled={saveMutation.isPending}>
+                      <Maximize2 className="h-3.5 w-3.5" aria-hidden /> Abrir pauta em tela cheia
+                    </Button>
+                  )}
+                </div>
               </div>
               <div className="space-y-2">
                 {checklist.map((item) => (
@@ -605,6 +629,9 @@ export function WorkspaceNotaDialog({
         </ScrollArea>
 
         <div className="flex justify-end gap-2 pt-4 border-t">
+          {titulo.trim().length >= 2 && (
+            <VirarTarefaPopover tituloInicial={titulo} grande className="mr-auto" />
+          )}
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>

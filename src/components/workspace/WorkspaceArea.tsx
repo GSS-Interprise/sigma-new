@@ -39,6 +39,8 @@ import { WorkspaceNotaDialog } from "./WorkspaceNotaDialog";
 import { TagCorPicker } from "./TagCorPicker";
 import { useTagCores } from "@/hooks/useTagCores";
 import { WorkspacePastaDialog } from "./WorkspacePastaDialog";
+import { PautaReuniao } from "./PautaReuniao";
+import { MinhasTarefasPessoais } from "@/components/home/MinhasTarefasPessoais";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -69,6 +71,7 @@ export function WorkspaceArea() {
   const [pastaDialogOpen, setPastaDialogOpen] = useState(false);
   const [editingNota, setEditingNota] = useState<any>(null);
   const [editingPasta, setEditingPasta] = useState<any>(null);
+  const [pautaAberta, setPautaAberta] = useState<{ id: string; titulo: string } | null>(null);
 
   // Buscar pastas
   const { data: pastas = [], isLoading: loadingPastas } = useQuery({
@@ -215,6 +218,13 @@ export function WorkspaceArea() {
 
   return (
     <div className="h-full flex flex-col">
+      {/* Minha área é o lugar único da Ramone (04/12/2026: "qual eu devo usar? elas não se conversam"): as tarefas
+          pessoais ficam aqui em cima e a Home mostra a mesma lista (mesma tabela). Nota e item de pauta viram tarefa
+          pelo "Virar tarefa". */}
+      <div className="mb-4">
+        <MinhasTarefasPessoais />
+      </div>
+
       {/* Header */}
       <div className="flex items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-4 flex-1">
@@ -362,7 +372,7 @@ export function WorkspaceArea() {
                 </Button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-4">
                 {filteredNotas.map((nota: any) => {
                   const checklistTotal = nota.user_notas_checklist?.length || 0;
                   const checklistDone = nota.user_notas_checklist?.filter((c: any) => c.concluido).length || 0;
@@ -457,10 +467,12 @@ export function WorkspaceArea() {
                           </span>
                           <div className="flex items-center gap-2">
                             {checklistTotal > 0 && (
-                              <span className="flex items-center gap-1">
+                              <button type="button" title="Abrir a pauta em tela cheia"
+                                onClick={(e) => { e.stopPropagation(); setPautaAberta({ id: nota.id, titulo: nota.titulo }); }}
+                                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-0.5 font-medium text-foreground hover:bg-muted">
                                 <CheckSquare className="h-3 w-3" />
-                                {checklistDone}/{checklistTotal}
-                              </span>
+                                Pauta {checklistDone}/{checklistTotal}
+                              </button>
                             )}
                             {anexosCount > 0 && (
                               <span className="flex items-center gap-1">
@@ -486,7 +498,9 @@ export function WorkspaceArea() {
         onOpenChange={setNotaDialogOpen}
         nota={editingNota}
         pastaId={selectedPasta}
+        onAbrirPauta={setPautaAberta}
       />
+      <PautaReuniao nota={pautaAberta} onOpenChange={(v) => !v && setPautaAberta(null)} />
       <WorkspacePastaDialog
         open={pastaDialogOpen}
         onOpenChange={setPastaDialogOpen}
