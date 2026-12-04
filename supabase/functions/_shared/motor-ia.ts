@@ -7,7 +7,7 @@
 type Svc = any;
 
 /** Rotinas da VPS que respondem a um processo do Sigma (a tela Motor de IA lista as mesmas). */
-export const PROCESSOS_CLAUDE = ["ia_claude_assistente_campanha", "ia_claude_robo_sigma", "ia_claude_sugerir_resposta"] as const;
+export const PROCESSOS_CLAUDE = ["ia_claude_assistente_campanha", "ia_claude_robo_sigma", "ia_claude_sugerir_resposta", "ia_claude_licitacao_agente"] as const;
 
 type PedidoConcluido = { tipo: string; status: string; resultado?: Record<string, unknown> | null; erro?: string | null };
 

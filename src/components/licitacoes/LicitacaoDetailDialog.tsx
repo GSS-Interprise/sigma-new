@@ -56,7 +56,7 @@ import { LicitacaoDescarteDialog } from "./LicitacaoDescarteDialog";
 import { LicitacaoItensTab } from "./LicitacaoItensTab";
 import { LicitacaoHistoricoTab } from "./LicitacaoHistoricoTab";
 import { LicitacaoObjetoTab } from "./LicitacaoObjetoTab";
-import { Package, Activity, AlignLeft, Users } from "lucide-react";
+import { Package, Activity, AlignLeft, Users, Bot } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { supabase } from "@/integrations/supabase/client";
@@ -674,6 +674,8 @@ export function LicitacaoDetailDialog({
       return data || [];
     },
     enabled: open && !!licitacao?.id,
+    // @agente lendo o edital: atualiza até a resposta chegar (a edge troca o "Lendo o edital…" pela resposta).
+    refetchInterval: (q) => ((q.state.data as any[] | undefined)?.some((a) => a.tipo === "agente" && a.valor_novo === "pensando") ? 4000 : false),
   });
 
   // Query para verificar se existem dados de competitividade
@@ -1022,7 +1024,7 @@ export function LicitacaoDetailDialog({
       if (!userData.user) throw new Error("Usuário não autenticado");
 
       // Inserir comentário com campos avançados
-      const { error } = await supabase
+      const { data: novo, error } = await supabase
         .from("licitacoes_atividades")
         .insert({
           licitacao_id: licitacao.id,
@@ -1033,9 +1035,17 @@ export function LicitacaoDetailDialog({
           resposta_esperada_ate: dados.respostaEsperadaAte?.toISOString() || null,
           responsavel_resposta_id: dados.responsavelRespostaId,
           setor_responsavel: dados.setorResponsavel,
-        });
+        })
+        .select("id")
+        .single();
 
       if (error) throw error;
+
+      // "@agente pergunta": a edge lê o edital do card e responde no próprio card (P8, 03/12/2026).
+      if (/(^|\s)@agente/i.test(dados.texto) && novo?.id) {
+        const { data: r, error: eAg } = await supabase.functions.invoke("licitacao-agente", { body: { atividade_id: novo.id } });
+        if (eAg || r?.ok === false) toast.error(r?.error || "O agente não conseguiu começar. Tente de novo.");
+      }
 
       // Criar notificações para os usuários mencionados
       if (dados.mencionadosIds.length > 0) {
@@ -1416,6 +1426,8 @@ export function LicitacaoDetailDialog({
         return <Edit2 className="h-4 w-4 text-blue-500" />;
       case "anexo_adicionado":
         return <FileText className="h-4 w-4 text-green-500" />;
+      case "agente":
+        return <Bot className="h-4 w-4 text-primary" />;
       default:
         return <User className="h-4 w-4 text-gray-500" />;
     }
@@ -2512,13 +2524,13 @@ export function LicitacaoDetailDialog({
                     <div className="flex items-start gap-3">
                       <Avatar className="h-8 w-8 flex-shrink-0">
                         <AvatarFallback className="bg-primary/10 text-primary text-xs font-medium">
-                          {atividade.profiles?.nome_completo?.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || "?"}
+                          {atividade.tipo === "agente" ? "IA" : atividade.profiles?.nome_completo?.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || "?"}
                         </AvatarFallback>
                       </Avatar>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-sm font-medium truncate">
-                            {atividade.profiles?.nome_completo || "Sistema"}
+                            {atividade.tipo === "agente" ? "Agente do Sigma" : atividade.profiles?.nome_completo || "Sistema"}
                           </span>
                           <span className="text-xs text-muted-foreground flex-shrink-0">
                             {format(new Date(atividade.created_at), "dd MMM 'às' HH:mm", { locale: ptBR })}
@@ -2526,13 +2538,13 @@ export function LicitacaoDetailDialog({
                         </div>
                         <div className="mt-1 flex items-start gap-1.5 text-xs text-muted-foreground">
                           <span className="flex-shrink-0 mt-0.5">{getAtividadeIcon(atividade.tipo)}</span>
-                          <span className="break-words overflow-hidden [&_a]:relative [&_a]:z-10">
+                          <span className={`break-words overflow-hidden [&_a]:relative [&_a]:z-10 ${atividade.tipo === "agente" ? "whitespace-pre-line text-foreground" : ""} ${atividade.tipo === "agente" && atividade.valor_novo === "pensando" ? "animate-pulse" : ""}`}>
                             {atividade.tipo === 'campo_atualizado' ? 'editou' : linkifyText(atividade.descricao)}
                           </span>
                         </div>
                         
                         {/* Mostrar campos alterados */}
-                        {atividade.campo_alterado && atividade.valor_antigo && atividade.valor_novo && (
+                        {atividade.tipo !== "agente" && atividade.campo_alterado && atividade.valor_antigo && atividade.valor_novo && (
                           <div className="mt-2 space-y-1">
                             <div className="text-xs text-muted-foreground capitalize">{atividade.campo_alterado.replace(/_/g, ' ')}</div>
                             <div className="flex items-center gap-1.5 text-xs">

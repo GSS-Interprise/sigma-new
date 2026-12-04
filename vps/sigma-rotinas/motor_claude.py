@@ -233,6 +233,16 @@ def sugerir_resposta(payload):
     return {"texto": texto[:2000]}
 
 
+def licitacao_agente(payload):
+    """@agente no card de licitação (P8 da Ramone, 03/12/2026): a edge licitacao-agente manda as instruções e as páginas
+    do edital que falam do assunto (até ~90 mil caracteres, com "=== arquivo · p. N ===") e o Claude devolve
+    {"encontrou", "resposta", "citacoes"}. Sonnet, porque a resposta cita item e página e não pode inventar. Rotina
+    própria porque a genérica de sugestão corta o pedido em 24 mil caracteres (só 8 páginas do edital)."""
+    instrucoes = str((payload or {}).get("instrucoes") or "").strip()
+    pedido = str((payload or {}).get("pedido") or "").strip()
+    return {"json": _perguntar_json(instrucoes, pedido, 110, MODELO_SUGESTAO)}
+
+
 def sair(_payload=None):
     try:
         TOKEN.unlink()
@@ -250,4 +260,5 @@ ROTINAS = {
     "ia_claude_assistente_campanha": assistente_campanha,
     "ia_claude_sugerir_resposta": sugerir_resposta,
     "ia_claude_robo_sigma": robo_sigma,
+    "ia_claude_licitacao_agente": licitacao_agente,
 }

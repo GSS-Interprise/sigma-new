@@ -46,6 +46,8 @@ interface LicitacaoComentarioAvancadoInputProps {
   setores?: Setor[];
 }
 
+const AGENTE: Profile = { id: "__agente__", nome_completo: "agente (lê o edital e responde)" };
+
 const SETORES_PADRAO: Setor[] = [
   { id: "AGES", nome: "AGES" },
   { id: "Contratos", nome: "Contratos" },
@@ -87,7 +89,8 @@ export function LicitacaoComentarioAvancadoInput({
     return parts.slice(0, 2).join(" ");
   };
 
-  const filteredProfiles = profiles.filter(p =>
+  // "@agente": o agente do Sigma lê o edital do card e responde no card. Não é pessoa: não vira notificação.
+  const filteredProfiles = [AGENTE, ...profiles].filter(p =>
     p.nome_completo?.toLowerCase()?.includes(mentionSearch.toLowerCase()) ?? false
   );
 
@@ -112,7 +115,7 @@ export function LicitacaoComentarioAvancadoInput({
   };
 
   const insertMention = useCallback((profile: Profile) => {
-    const shortName = getShortName(profile.nome_completo);
+    const shortName = profile.id === AGENTE.id ? "agente" : getShortName(profile.nome_completo);
     const textBeforeCursor = mensagem.substring(0, cursorPosition);
     const lastAtIndex = textBeforeCursor.lastIndexOf("@");
     const textAfterCursor = mensagem.substring(cursorPosition);
@@ -121,7 +124,7 @@ export function LicitacaoComentarioAvancadoInput({
     setMensagem(newText);
     setShowMentions(false);
     
-    if (!mencionadosIds.includes(profile.id)) {
+    if (profile.id !== AGENTE.id && !mencionadosIds.includes(profile.id)) {
       setMencionadosIds(prev => [...prev, profile.id]);
     }
     
