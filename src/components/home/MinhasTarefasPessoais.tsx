@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { differenceInCalendarDays, format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Check, Lock, Plus, Trash2 } from "lucide-react";
+import { Check, Lock, Plus, Repeat, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { parseLocalDate } from "@/lib/dateUtils";
@@ -17,7 +18,29 @@ import { parseLocalDate } from "@/lib/dateUtils";
 // 20261203120000_tarefas_pessoais.sql e 20261203180000_tarefa_pessoal_so_dono.sql). A mesma tarefa nasce pelo
 // Claude (domínio "tarefas" do agente) e aparece aqui. Fica fora do "Hoje para você" para não repetir.
 
-type Pessoal = { id: string; titulo: string; data_limite: string | null; data_limite_hora: string | null; created_at: string };
+// Repetição (Ramone, 04/12/2026: "tarefa recorrente me lembrar todos dias"): usa a recorrência das Demandas
+// (worklist_tarefa_recorrencias, escopo 'pessoal', só o dono vê). A edge gerar-tarefas-recorrentes cria uma tarefa
+// por dia para os próximos 30 dias; aqui aparece só a de hoje (ou a próxima), e a dos dias que passaram some.
+type Pessoal = { id: string; titulo: string; data_limite: string | null; data_limite_hora: string | null; created_at: string; recorrencia_id: string | null };
+type Repete = "nao" | "diaria" | "uteis" | "semanal";
+type Recorrencia = { id: string; frequencia: string; dias_semana: number[] | null };
+
+const REPETE: Record<Repete, string> = { nao: "Não repete", diaria: "Todo dia", uteis: "Dias úteis", semanal: "Toda semana" };
+const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+function hojeLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function rotuloRepete(r: Recorrencia | undefined): string {
+  if (!r) return "Repete";
+  if (r.frequencia === "diaria") return "Todo dia";
+  const dias = [...(r.dias_semana ?? [])].sort();
+  if (r.frequencia === "semanal" && dias.join(",") === "1,2,3,4,5") return "Dias úteis";
+  if (r.frequencia === "semanal" && dias.length === 1) return `Toda ${DIAS[dias[0]]}`;
+  return "Repete";
+}
 
 const VISIVEIS = 8;
 const CHAVE = ["tarefas-pessoais"];
@@ -40,6 +63,7 @@ export function MinhasTarefasPessoais() {
   const [titulo, setTitulo] = useState("");
   const [data, setData] = useState("");
   const [hora, setHora] = useState("");
+  const [repete, setRepete] = useState<Repete>("nao");
   const [editando, setEditando] = useState<string | null>(null);
   const [rascunho, setRascunho] = useState("");
   const [todas, setTodas] = useState(false);
@@ -49,12 +73,34 @@ export function MinhasTarefasPessoais() {
     enabled: !!user?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("worklist_tarefas")
-        .select("id, titulo, data_limite, data_limite_hora, created_at")
+        .select("id, titulo, data_limite, data_limite_hora, created_at, recorrencia_id")
         .eq("modulo", "demandas").eq("escopo", "pessoal").eq("created_by", user!.id)
         .neq("status", "concluida").is("deleted_at", null)
         .order("data_limite", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
       if (error) throw error;
-      return (data || []) as Pessoal[];
+      // Da tarefa que se repete, só a de hoje ou a próxima; as dos dias que passaram saem da lista.
+      const hoje = hojeLocal();
+      const vistas = new Set<string>();
+      return ((data || []) as Pessoal[])
+        .filter((t) => !t.recorrencia_id || (t.data_limite ?? "") >= hoje)
+        .filter((t) => {
+          if (!t.recorrencia_id) return true;
+          if (vistas.has(t.recorrencia_id)) return false;
+          vistas.add(t.recorrencia_id);
+          return true;
+        });
+    },
+  });
+
+  const recIds = useMemo(() => [...new Set(tarefas.map((t) => t.recorrencia_id).filter(Boolean))] as string[], [tarefas]);
+  const { data: recorrencias = {} } = useQuery({
+    queryKey: [...CHAVE, "recorrencias", recIds.join(",")],
+    enabled: recIds.length > 0,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("worklist_tarefa_recorrencias" as never)
+        .select("id, frequencia, dias_semana").in("id" as never, recIds as never);
+      if (error) throw error;
+      return Object.fromEntries(((data ?? []) as Recorrencia[]).map((r) => [r.id, r])) as Record<string, Recorrencia>;
     },
   });
 
@@ -73,6 +119,21 @@ export function MinhasTarefasPessoais() {
   const criar = useMutation({
     mutationFn: async () => {
       const t = titulo.replace(/\s+/g, " ").trim();
+      if (repete !== "nao") {
+        // Repetir sempre tem hora (é o lembrete); sem data começa hoje.
+        const inicio = data || hojeLocal();
+        const dow = (parseLocalDate(inicio) ?? new Date()).getDay();
+        const { data: rec, error } = await supabase.from("worklist_tarefa_recorrencias" as never).insert({
+          titulo: t, tipo: "tarefa", urgencia: "media", escopo: "pessoal", setor_destino_id: null, created_by: user!.id,
+          frequencia: repete === "diaria" ? "diaria" : "semanal",
+          dias_semana: repete === "uteis" ? [1, 2, 3, 4, 5] : repete === "semanal" ? [dow] : [],
+          proxima_geracao: inicio, hora: hora || "09:00", duracao_min: 15, participantes: [], checklist_template: [], ativo: true,
+        } as never).select("id").single();
+        if (error) throw error;
+        const { error: eGer } = await supabase.functions.invoke("gerar-tarefas-recorrentes", { body: { recorrencia_id: (rec as { id: string }).id } });
+        if (eGer) throw eGer;
+        return;
+      }
       const { error } = await supabase.from("worklist_tarefas").insert({
         modulo: "demandas", titulo: t, status: "aberta", tipo: "tarefa", escopo: "pessoal", urgencia: "media",
         prioridade: "media", created_by: user!.id, responsavel_id: user!.id, data_limite: data || null,
@@ -81,7 +142,10 @@ export function MinhasTarefasPessoais() {
       } as never);
       if (error) throw error;
     },
-    onSuccess: () => { setTitulo(""); setData(""); setHora(""); atualizar(); },
+    onSuccess: () => {
+      if (repete !== "nao") toast.success(`Anotada: ${REPETE[repete].toLowerCase()}, com aviso às ${(hora || "09:00").slice(0, 5)}.`);
+      setTitulo(""); setData(""); setHora(""); setRepete("nao"); atualizar();
+    },
     onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
   });
 
@@ -91,8 +155,32 @@ export function MinhasTarefasPessoais() {
         action: { label: "Desfazer", onClick: () => alterar.mutate({ id: t.id, patch: { status: "aberta", concluida_em: null } }) },
       }),
     });
-  const apagar = (t: Pessoal) =>
-    alterar.mutate({ id: t.id, patch: { deleted_at: new Date().toISOString() } }, {
+  // Apagar a que se repete apaga a repetição inteira: desliga a regra e tira as tarefas abertas que ela já criou.
+  const pararRepeticao = useMutation({
+    mutationFn: async ({ recId, ligar, ids }: { recId: string; ligar: boolean; ids?: string[] }) => {
+      const { error: eRec } = await supabase.from("worklist_tarefa_recorrencias" as never).update({ ativo: ligar } as never).eq("id" as never, recId as never);
+      if (eRec) throw eRec;
+      if (ligar) {
+        const { error } = await supabase.from("worklist_tarefas").update({ deleted_at: null } as never).in("id", ids ?? []);
+        if (error) throw error;
+        return [];
+      }
+      const { data, error } = await supabase.from("worklist_tarefas").update({ deleted_at: new Date().toISOString() } as never)
+        .eq("recorrencia_id", recId).neq("status", "concluida").is("deleted_at", null).select("id");
+      if (error) throw error;
+      return (data ?? []).map((r: { id: string }) => r.id);
+    },
+    onSuccess: atualizar,
+    onError: (e: Error) => toast.error(e.message || "Não deu para parar a repetição."),
+  });
+  const apagar = (t: Pessoal) => t.recorrencia_id
+    ? pararRepeticao.mutate({ recId: t.recorrencia_id, ligar: false }, {
+      onSuccess: (ids) => toast.success("Tarefa apagada. Ela não se repete mais.", {
+        duration: 10000,
+        action: { label: "Desfazer", onClick: () => pararRepeticao.mutate({ recId: t.recorrencia_id!, ligar: true, ids }) },
+      }),
+    })
+    : alterar.mutate({ id: t.id, patch: { deleted_at: new Date().toISOString() } }, {
       onSuccess: () => toast.success("Tarefa apagada.", {
         action: { label: "Desfazer", onClick: () => alterar.mutate({ id: t.id, patch: { deleted_at: null } }) },
       }),
@@ -106,6 +194,8 @@ export function MinhasTarefasPessoais() {
   const atrasadas = useMemo(() => tarefas.filter((t) => prazo(t).atrasada).length, [tarefas]);
   const lista = todas ? tarefas : tarefas.slice(0, VISIVEIS);
   const podeCriar = titulo.trim().length >= 2 && !criar.isPending;
+  // Com data, a hora já vem 09:00 (o aviso do prazo); dá para mudar ou apagar.
+  const mudarData = (v: string) => { setData(v); if (!v && repete === "nao") setHora(""); else if (v && !hora) setHora("09:00"); };
 
   return (
     <section className="flex min-h-0 flex-col rounded-xl border bg-card">
@@ -123,16 +213,25 @@ export function MinhasTarefasPessoais() {
       </header>
 
       <form
-        className="flex items-center gap-2 px-5 pb-3"
+        className="flex flex-wrap items-center gap-2 px-5 pb-3"
         onSubmit={(e) => { e.preventDefault(); if (podeCriar) criar.mutate(); }}
       >
         <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={200}
-          placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
-        <Input type="date" value={data} onChange={(e) => setData(e.target.value)} aria-label="Data (opcional)"
+          placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-[14rem] flex-1" />
+        <Input type="date" value={data} onChange={(e) => mudarData(e.target.value)} aria-label="Data (opcional)"
+          title={repete !== "nao" ? "Começa neste dia (vazio = hoje)" : undefined}
           className="h-9 w-[150px] shrink-0" />
-        <Input type="time" value={hora} onChange={(e) => setHora(e.target.value)} disabled={!data}
-          aria-label="Hora do aviso (opcional)" title={data ? "Com hora, o Sigma avisa 15 minutos antes" : "Escolha a data para pôr hora"}
+        <Input type="time" value={hora} onChange={(e) => setHora(e.target.value)} disabled={!data && repete === "nao"}
+          aria-label="Hora do aviso" title={data || repete !== "nao" ? "O Sigma avisa 15 minutos antes desta hora" : "Escolha a data para pôr hora"}
           className="h-9 w-[110px] shrink-0" />
+        <Select value={repete} onValueChange={(v) => { setRepete(v as Repete); if (v !== "nao" && !hora) setHora("09:00"); if (v === "nao" && !data) setHora(""); }}>
+          <SelectTrigger className="h-9 w-[140px] shrink-0" aria-label="Repetir">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.keys(REPETE) as Repete[]).map((k) => <SelectItem key={k} value={k}>{REPETE[k]}</SelectItem>)}
+          </SelectContent>
+        </Select>
         <Button type="submit" size="sm" className="h-9 shrink-0 gap-1" disabled={!podeCriar}>
           <Plus className="h-4 w-4" /> {criar.isPending ? "Anotando…" : "Anotar"}
         </Button>
@@ -170,6 +269,11 @@ export function MinhasTarefasPessoais() {
                     className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline">
                     {t.titulo}
                   </button>
+                )}
+                {t.recorrencia_id && (
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Esta tarefa se repete">
+                    <Repeat className="h-3 w-3" aria-hidden /> {rotuloRepete(recorrencias[t.recorrencia_id])}
+                  </span>
                 )}
                 <label className={cn("relative shrink-0 cursor-pointer text-xs tabular-nums", p.atrasada ? "font-medium text-amber-700" : "text-muted-foreground")}
                   title="Mudar a data">

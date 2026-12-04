@@ -36,6 +36,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { WorkspaceNotaDialog } from "./WorkspaceNotaDialog";
+import { TagCorPicker } from "./TagCorPicker";
+import { useTagCores } from "@/hooks/useTagCores";
 import { WorkspacePastaDialog } from "./WorkspacePastaDialog";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -62,6 +64,7 @@ export function WorkspaceArea() {
   const [showArchived, setShowArchived] = useState(false);
   // Filtro por tag (Ramone, 04/12/2026: "pra eu ver o que é olhando pela tag, filtrar").
   const [tagFiltro, setTagFiltro] = useState<string | null>(null);
+  const tagCores = useTagCores();
   const [notaDialogOpen, setNotaDialogOpen] = useState(false);
   const [pastaDialogOpen, setPastaDialogOpen] = useState(false);
   const [editingNota, setEditingNota] = useState<any>(null);
@@ -251,14 +254,18 @@ export function WorkspaceArea() {
           <span className="text-sm text-muted-foreground">Tags:</span>
           {tagsDisponiveis.map(({ nome, n }) => {
             const ativa = tagFiltro?.toLowerCase() === nome.toLowerCase();
+            const cor = tagCores.classe(nome);
+            // Tag com cor: o chip fica na cor; ativa, ganha o anel em vez de virar azul (a cor diz o que a tag é).
             return (
-              <button key={nome} type="button" aria-pressed={ativa}
-                onClick={() => setTagFiltro(ativa ? null : nome)}
-                className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                  ativa ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted'
-                }`}>
-                {nome} <span className="tabular-nums opacity-70">{n}</span>
-              </button>
+              <span key={nome} className={`inline-flex items-center gap-1.5 rounded-full border py-1 pl-2 pr-3 text-xs font-medium transition-colors ${
+                cor ? `${cor} ${ativa ? 'ring-2 ring-foreground ring-offset-1' : ''}`
+                  : ativa ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted'
+              }`}>
+                <TagCorPicker tag={nome} cor={tagCores.corDe(nome)} onEscolher={(c) => tagCores.definir({ tag: nome, cor: c })} />
+                <button type="button" aria-pressed={ativa} onClick={() => setTagFiltro(ativa ? null : nome)}>
+                  {nome} <span className="tabular-nums opacity-70">{n}</span>
+                </button>
+              </span>
             );
           })}
           {tagFiltro && (
@@ -431,7 +438,7 @@ export function WorkspaceArea() {
 
                         <div className="flex flex-wrap gap-1 mb-3">
                           {nota.tags?.slice(0, 3).map((tag: string, idx: number) => (
-                            <Badge key={idx} variant="outline" className="text-xs cursor-pointer hover:bg-muted"
+                            <Badge key={idx} variant="outline" className={`text-xs cursor-pointer hover:opacity-80 ${tagCores.classe(tag) ?? ''}`}
                               title="Ver só as notas com esta tag"
                               onClick={(e) => { e.stopPropagation(); setTagFiltro(tag); }}>
                               {tag}

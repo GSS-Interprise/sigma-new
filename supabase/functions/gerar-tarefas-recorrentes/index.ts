@@ -84,7 +84,8 @@ Deno.serve(async (req) => {
     const { data: recorrencias, error: recErr } = await q;
     if (recErr) throw recErr;
 
-    const hoje = new Date();
+    // Dia de Brasília, não UTC: depois das 21h o UTC já é amanhã e a tarefa de hoje (criada à noite) não nascia.
+    const hoje = new Date(Date.now() - 3 * 60 * 60 * 1000);
     hoje.setUTCHours(0, 0, 0, 0);
     const janelaCustomizada = !!(dataInicio && dataFim);
     // Nunca permitir início no passado, mesmo se calendário pedir mês anterior.

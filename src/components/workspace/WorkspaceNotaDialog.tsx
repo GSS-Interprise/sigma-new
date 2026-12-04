@@ -18,6 +18,8 @@ import {
   Upload
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { TagCorPicker } from "./TagCorPicker";
+import { useTagCores } from "@/hooks/useTagCores";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -57,6 +59,7 @@ export function WorkspaceNotaDialog({
   const [conteudo, setConteudo] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [novaTag, setNovaTag] = useState("");
+  const tagCores = useTagCores();
   const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
   const [novoChecklistItem, setNovoChecklistItem] = useState("");
   const [anexos, setAnexos] = useState<AnexoItem[]>([]);
@@ -433,7 +436,8 @@ export function WorkspaceNotaDialog({
               <Label>Tags</Label>
               <div className="flex flex-wrap gap-2 mb-2">
                 {tags.map((tag, idx) => (
-                  <Badge key={idx} variant="secondary" className="gap-1">
+                  <Badge key={idx} variant="secondary" className={`gap-1.5 ${tagCores.classe(tag) ?? ''}`}>
+                    <TagCorPicker tag={tag} cor={tagCores.corDe(tag)} onEscolher={(c) => tagCores.definir({ tag, cor: c })} />
                     {tag}
                     <X 
                       className="h-3 w-3 cursor-pointer" 
