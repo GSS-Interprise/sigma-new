@@ -39,6 +39,8 @@ export const DOMINIOS_COM_ACESSO_DO_AGENTE = new Set(["conversas"]);
 export function ferramentaNoAssistente(f: Pick<Ferramenta, "nome" | "escrita">): boolean {
   if (f.nome.startsWith("sigma_")) return false;
   if (f.nome === "escalas_imagem") return false;
+  // O assistente tem as próprias (mesmo nome, com o cartão Confirmar no chat); estas são as do Claude dos sócios (link).
+  if (f.nome === "campanhas_opcoes_criacao" || f.nome === "campanhas_propor_criacao") return false;
   if (f.escrita && !f.nome.startsWith("tarefas_")) return false;
   return true;
 }

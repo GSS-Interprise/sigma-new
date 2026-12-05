@@ -60,7 +60,7 @@ function Texto({ texto }: { texto: string }) {
   return <div className="space-y-2 break-words">{blocos}</div>;
 }
 
-function CartaoProposta({ m, onConfirmar, onDescartar }: { m: Msg; onConfirmar: () => void; onDescartar: () => void }) {
+export function CartaoProposta({ m, onConfirmar, onDescartar }: { m: Msg; onConfirmar: () => void; onDescartar: () => void }) {
   const navigate = useNavigate();
   const p = m.proposta!;
   const d = m.decisao;
@@ -117,7 +117,7 @@ const ERRO_RPC: Record<string, string> = {
   proposta_ja_decidida: "Essa proposta já foi decidida.",
   modelo_nao_aprovado_em_algum_numero: "Um dos números não tem esse modelo aprovado. Peça outro número ou modelo.",
 };
-const erroLegivel = (m: string) => Object.entries(ERRO_RPC).find(([k]) => m.includes(k))?.[1] ?? `Não gravou: ${m}`;
+export const erroLegivel = (m: string) => Object.entries(ERRO_RPC).find(([k]) => m.includes(k))?.[1] ?? `Não gravou: ${m}`;
 
 export function AssistenteSigma() {
   const { pathname, search } = useLocation();

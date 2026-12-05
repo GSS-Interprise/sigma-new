@@ -10,6 +10,8 @@ import type { Ctx, Dominio, Fonte, Resultado } from "../tipos.ts";
 import { ErroFerramenta } from "../tipos.ts";
 import { diaBR, hojeBR, lerData, momentoBR, periodoValido, semAcento, somaDias } from "../tempo.ts";
 import { agruparMotivos } from "../motivos.ts";
+import { appUrl } from "../../app-url.ts";
+import { ESQ_CRIAR, fonteComo, montarCriacao, opcoesCriacao } from "../../campanha_proposta.ts";
 
 const FONTE = "Sigma (campanhas)";
 const SITUACOES: Record<string, string[]> = { ativas: ["ativa"], pausadas: ["pausada"], finalizadas: ["finalizada"] };
@@ -253,10 +255,37 @@ async function campanhasResultadoPeriodo(ctx: Ctx, a: Record<string, unknown>): 
   };
 }
 
+// ---- criar campanha pelo Claude (Projeto Ramone 2, 05/12/2026) ------------------------------------------------
+// O Claude monta a mesma proposta do assistente do Sigma (_shared/campanha_proposta.ts) e devolve um link. Quem cria é
+// a pessoa, no Sigma, clicando em Confirmar no cartão (assistente_confirmar com o login dela). Nada dispara daqui.
+const fonteProposta = (ctx: Ctx): Fonte => ({ nome: "Sigma (assistente de campanha)", atualizado_em: ctx.agora.toISOString() });
+
+async function campanhasOpcoesCriacao(ctx: Ctx): Promise<Resultado> {
+  const texto = await opcoesCriacao(fonteComo(ctx.svc, ctx.userId));
+  return { resumo: "Modelos aprovados e números oficiais para criar campanha:", corpo: "\n" + texto, dados: { texto }, fonte: fonteProposta(ctx) };
+}
+
+async function campanhasProporCriacao(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const { payload, resumo } = await montarCriacao(ctx.svc, fonteComo(ctx.svc, ctx.userId), a);
+  const { data, error } = await ctx.svc.from("assistente_propostas")
+    .insert({ conversa_id: null, user_id: ctx.userId, tipo: "criar_campanha", campanha_id: null, payload, resumo })
+    .select("id").single();
+  if (error) throw new Error(error.message);
+  const link = `${appUrl()}/prospeccao?proposta=${data.id}`;
+  const linhas = resumo.linhas.map((l) => `- ${l.rotulo}: ${l.depois}`).join("\n");
+  const aviso = resumo.aviso ? `\n\n⚠ ${resumo.aviso}` : "";
+  return {
+    resumo: `**Proposta pronta: ${resumo.titulo}.** Ainda não foi criada: abra o link, confira e clique em Confirmar (vale 2 horas).`,
+    corpo: `\n${linhas}${aviso}\n\nConfirmar no Sigma: ${link}`,
+    dados: { proposta: data.id, payload },
+    fonte: fonteProposta(ctx),
+  };
+}
+
 export const campanhas: Dominio = {
   id: "campanhas",
   titulo: "Campanhas de prospecção",
-  versao: "1.2.0",
+  versao: "1.3.0",
   status: "ativo",
   resumo: "campanhas de prospecção de médicos: ativas, funil de cada uma, disparos do dia, resultado de um período (semana, mês) e o acompanhamento (Kanban).",
   frescor,
@@ -288,12 +317,13 @@ export const campanhas: Dominio = {
       "Taxa só se o usuário pedir, e sempre dizendo sobre o quê (ex.: responderam ÷ enviados).",
       "Convertido depende de a equipe marcar no Kanban: se o número parecer baixo, diga isso em vez de supor.",
       "Campanha pedida por parte do nome; se a ferramenta disser que casa com várias, pergunte qual. Se ela disser que considerou a ativa, diga isso ao usuário.",
+      "Pediram para criar campanha: chame campanhas_opcoes_criacao, confirme com a pessoa especialidade, estado, modelo e se começa já, e só então campanhas_propor_criacao. Entregue o link e diga que a campanha só existe depois do Confirmar no Sigma.",
     ],
     limites: [
       "Não mostra o texto das respostas dos médicos (aguarda a decisão de dados pessoais).",
       "Não tem campanhas de e-mail marketing nem orçamento/custo de campanha.",
       "Não tem os toques no Instagram e no LinkedIn por campanha.",
-      "Não cria, pausa nem altera campanha: só leitura.",
+      "Não pausa nem altera campanha. Criar: só pela proposta (campanhas_propor_criacao), que a pessoa confirma no Sigma pelo link.",
       "\"Convertidos no período\" é aproximado: a data da conversão só é registrada com segurança desde 06/08/2026, e conversões antigas podem cair na data de outra mudança de etapa. Para o total de convertidos, use campanhas_ativas ou campanhas_funil.",
       "Resultado do período: no máximo 92 dias por pergunta. Zenvia entra só com os disparos (as respostas dela não passam pelo Sigma).",
     ],
@@ -353,6 +383,21 @@ export const campanhas: Dominio = {
         properties: { campanha: { type: "string", description: "Nome ou parte do nome (opcional; sem = todas)" } },
       },
       executar: campanhasAcompanhamento,
+    },
+    {
+      nome: "campanhas_opcoes_criacao",
+      titulo: "Opções para criar campanha",
+      descricao: "Modelos de mensagem aprovados e números oficiais disponíveis para criar uma campanha de prospecção. Chame antes de campanhas_propor_criacao.",
+      inputSchema: { type: "object", properties: {} },
+      executar: campanhasOpcoesCriacao,
+    },
+    {
+      nome: "campanhas_propor_criacao",
+      titulo: "Propor uma campanha nova",
+      descricao: "Monta a proposta de uma campanha de prospecção nova e devolve o link para a pessoa conferir e confirmar no Sigma. Não cria a campanha nem dispara nada: só o Confirmar no Sigma cria.",
+      inputSchema: ESQ_CRIAR,
+      escrita: true,
+      executar: campanhasProporCriacao,
     },
   ],
   prompts: [

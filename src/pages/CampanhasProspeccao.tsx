@@ -72,6 +72,7 @@ import { useAdicionarLeadsCampanha } from "@/hooks/useCampanhaLeads";
 import { CampanhaEmailPainel } from "@/components/email/CampanhaEmailPainel";
 import { CampanhasEmailView } from "@/components/email/CampanhasEmailView";
 import { toast } from "sonner";
+import { PropostaDoClaudeDialog } from "@/components/assistente/PropostaDoClaudeDialog";
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
@@ -598,6 +599,8 @@ export default function CampanhasProspeccao() {
   return (
     <CaptacaoProtectedRoute permission="disparos_zap">
       <AppLayout headerActions={headerActions}>
+        {/* Link que o Claude dos sócios devolve ao propor uma campanha (?proposta=<id>). */}
+        <PropostaDoClaudeDialog />
         {/* w-full: dentro do main (flex em coluna), o mx-auto encolhia o contêiner até o conteúdo e a barra de abas
             empurrava a página para 833 px em 1024 (rolagem lateral, 25/11). Com largura cheia, a barra rola sozinha. */}
         <div className="w-full p-4 md:p-6 max-w-7xl mx-auto space-y-4">
