@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
-  acharHospitais, agrupar, diaBR, ehLocalTeste, filtroProfissional, hojeBR, lerData, lerMomento, linhaPlantao,
+  acharHospitais, agrupar, calendario, diaBR, diasEntre, furosPorHospital, linhaFuro, ehLocalTeste, filtroProfissional, hojeBR, lerData, lerMomento, linhaPlantao,
   type Local, periodoValido, type Plantao, resolverBusca, resumoPorHospital, somaDias,
 } from "./escalas.ts";
 
@@ -128,4 +128,23 @@ Deno.test("resumo dos descobertos por hospital, maior primeiro", () => {
 Deno.test("médico por CRM ou por nome, sem curinga do usuário", () => {
   assertEquals(filtroProfissional("12.345/SC"), { coluna: "profissional_crm", padrao: "%12345%" });
   assertEquals(filtroProfissional("  ana_sou%za "), { coluna: "profissional_nome", padrao: "%anasouza%" });
+});
+
+Deno.test("furo sai com dia, horário, hospital e setor na mesma linha", () => {
+  const f = P({ furo: true, profissional_nome: null, data: "2026-12-07", inicio: "2026-12-07T22:00:00Z", fim: "2026-12-08T10:00:00Z", hospital: "Marieta", setor: "Sobreaviso Tomografia", tipo: "Sobreaviso" });
+  assertEquals(linhaFuro(f), "- seg 07/12/2026, 19:00–07:00 · Marieta · Sobreaviso Tomografia (Sobreaviso)");
+  const txt = furosPorHospital([f, P({ furo: true, hospital: "CEPON" })]);
+  assert(txt.indexOf("### CEPON (1)") < txt.indexOf("### Marieta (1)"));
+});
+
+Deno.test("calendário: setores nas linhas, dias nas colunas, furo em destaque e dia vazio com traço", () => {
+  const dias = diasEntre("2026-11-13", "2026-11-15");
+  assertEquals(dias, ["2026-11-13", "2026-11-14", "2026-11-15"]);
+  const cal = calendario([
+    P({ id: 1, profissional_nome: "Ana Maria de Souza" }),
+    P({ id: 2, setor: "PS", furo: true, profissional_nome: null, data: "2026-11-14", inicio: "2026-11-14T10:00:00Z", fim: "2026-11-14T22:00:00Z" }),
+  ], dias);
+  assert(cal.includes("| Setor | sex 13/11 | sáb 14/11 | dom 15/11 |"));
+  assert(cal.includes("| PS | — | 07:00–19:00 **FURO** | — |"));
+  assert(cal.includes("| UTI | 07:00–19:00 Ana Souza | — | — |"));
 });

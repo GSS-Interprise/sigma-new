@@ -3,7 +3,7 @@
 // Os nomes e o texto das 4 ferramentas são os mesmos de antes do protocolo (T1): o Claude do Heron não percebe a troca.
 import type { Ctx, Dominio, Fonte, Resultado } from "../tipos.ts";
 import {
-  acharHospitais, agrupar, diaBR, filtroProfissional, hojeBR, lerData, lerMomento, linhaPlantao, type Local, momentoBR,
+  acharHospitais, agrupar, calendario, diaBR, diasEntre, filtroProfissional, furosPorHospital, MAX_DIAS_CALENDARIO, hojeBR, lerData, lerMomento, linhaPlantao, type Local, momentoBR,
   periodoValido, type Plantao, resolverBusca, resumoPorHospital, somaDias,
 } from "../../escalas.ts";
 import { ErroFerramenta } from "../tipos.ts";
@@ -110,7 +110,10 @@ async function escalasDoHospital(ctx: Ctx, a: Record<string, unknown>): Promise<
   const nomes = [...new Set(rows.map((r) => r.hospital))].join("; ");
   return {
     resumo: `**${nomes}** — ${ini === fim ? diaBR(ini) : `${diaBR(ini)} a ${diaBR(fim)}`}: ${rows.length} plantões, ${furos} descobertos.`,
-    corpo: agrupar(rows, h.ids.length > 1),
+    // Até 7 dias sai em calendário (setor × dia), como a Ramone pediu; período maior continua em lista por dia.
+    corpo: diasEntre(ini, fim).length <= MAX_DIAS_CALENDARIO && rows.length < LIMITE_LINHAS
+      ? calendario(rows, diasEntre(ini, fim))
+      : agrupar(rows, h.ids.length > 1),
     dados: { ini, fim, locais: h.ids, plantoes: fato(rows) },
     totais: { plantoes: rows.length, descobertos: furos },
     cortado: cortado(rows.length, "peça um período menor."),
@@ -134,7 +137,7 @@ async function plantoesDescobertos(ctx: Ctx, a: Record<string, unknown>): Promis
   if (!rows.length) return { resumo: `Nenhum plantão descoberto entre ${diaBR(ini)} e ${diaBR(fim)}.`, dados: { ini, fim, locais: h.ids, plantoes: [] }, totais: { descobertos: 0 }, fonte };
   return {
     resumo: `**${rows.length} plantões descobertos** de ${diaBR(ini)} a ${diaBR(fim)}. Por hospital: ${resumoPorHospital(rows)}.`,
-    corpo: agrupar(rows, true),
+    corpo: furosPorHospital(rows),
     dados: { ini, fim, locais: h.ids, plantoes: fato(rows) },
     totais: { descobertos: rows.length },
     cortado: cortado(rows.length, "peça um período menor."),
@@ -285,7 +288,7 @@ async function escalasImagem(ctx: Ctx, a: Record<string, unknown>): Promise<Resu
 export const escalas: Dominio = {
   id: "escalas",
   titulo: "Escalas e plantões (Dr. Escala)",
-  versao: "1.2.0",
+  versao: "1.3.0",
   status: "ativo",
   resumo: "plantões dos hospitais que a GSS escala, plantões descobertos (furos), quem está de plantão e a agenda de um médico.",
   frescor,
@@ -311,6 +314,8 @@ export const escalas: Dominio = {
       "Hospital pode ser pedido por sigla ou parte do nome (\"hro\", \"gaspar\", \"cepon\"). Se a ferramenta disser que casa com vários, pergunte qual.",
       "Diga sempre a hora da última sincronização quando falar da situação atual: o Dr. Escala pode ter mudado depois dela.",
       "Totais (plantões, descobertos, médicos) já vêm contados no resumo: repita-os, não reconte a lista.",
+      "Todo plantão descoberto (furo) que você citar vai com dia, horário, hospital e setor, copiados da linha da ferramenta. Nunca diga só \"1 furo no hospital X\": a operação precisa saber quando e onde para cobrir.",
+      "Escala de um hospital em até 7 dias: mostre a tabela em formato de calendário que vem na resposta (setores nas linhas, dias nas colunas), sem trocar por lista. Mês inteiro: ofereça a imagem (escalas_imagem).",
       "Pediram a escala em imagem: chame escalas_imagem e entregue o link de download que vem na resposta (é o arquivo para mandar no WhatsApp). Não redesenhe a escala em texto nem em artefato.",
     ],
     limites: [

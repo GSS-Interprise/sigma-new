@@ -100,3 +100,61 @@ export function filtroProfissional(p: string): { coluna: "profissional_crm" | "p
   if (s.replace(/\D/g, "").length >= 3 && s.replace(/[^a-z]/gi, "").length <= 2) return { coluna: "profissional_crm", padrao: `%${s.replace(/\D/g, "")}%` };
   return { coluna: "profissional_nome", padrao: `%${s.replace(/[%_]/g, "")}%` };
 }
+
+// ---- furo e calendário (pendência da reunião com Heron e Ramone, 01/12/2026) ------------------------------
+// O Claude resumia o furo como "1 furo no Marieta" e o sócio precisava perguntar de novo quando e onde. Cada linha
+// de furo agora carrega dia, horário, hospital e setor sozinha: se o Claude copiar só a linha, a informação vai junto.
+
+/** "- dom 07/12/2026, 19:00–07:00 · Marieta · Sobreaviso Tomografia (Sobreaviso)" */
+export function linhaFuro(p: Plantao): string {
+  return `- ${diaBR(p.data)}, ${hora(p.inicio)}–${hora(p.fim)} · ${p.hospital ?? "?"} · ${p.setor ?? "sem setor"}${p.tipo ? ` (${p.tipo})` : ""}`;
+}
+
+/** Furos (já ordenados por data) agrupados por hospital, cada linha completa. */
+export function furosPorHospital(rows: Plantao[]): string {
+  const porHosp = new Map<string, Plantao[]>();
+  for (const r of rows) {
+    const k = r.hospital ?? "?";
+    porHosp.set(k, [...(porHosp.get(k) || []), r]);
+  }
+  return [...porHosp.entries()].sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([h, ps]) => `\n### ${h} (${ps.length})\n${ps.map(linhaFuro).join("\n")}`).join("\n");
+}
+
+export const MAX_DIAS_CALENDARIO = 7;
+const celula = (s: string) => s.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
+const primeiroEUltimo = (n: string | null) => {
+  const p = String(n ?? "").trim().split(/\s+/).filter(Boolean);
+  return p.length <= 2 ? p.join(" ") : `${p[0]} ${p[p.length - 1]}`;
+};
+
+/**
+ * Escala em formato de calendário (pedido da Ramone): uma tabela por hospital, setores nas linhas e dias nas
+ * colunas, com o horário e o médico em cada célula e o furo em destaque. Só até 7 dias: mais que isso a tabela
+ * fica larga demais para ler no chat, e o mês inteiro vai pela imagem (escalas_imagem).
+ */
+export function calendario(rows: Plantao[], dias: string[]): string {
+  const porHosp = new Map<string, Plantao[]>();
+  for (const r of rows) porHosp.set(r.hospital ?? "?", [...(porHosp.get(r.hospital ?? "?") || []), r]);
+  const cab = `| Setor | ${dias.map((d) => diaBR(d).slice(0, 9)).join(" | ")} |\n|---|${dias.map(() => "---").join("|")}|`;
+  const blocos: string[] = [];
+  for (const [h, ps] of [...porHosp.entries()].sort((x, y) => x[0].localeCompare(y[0]))) {
+    const setores = [...new Set(ps.map((p) => p.setor ?? "sem setor"))].sort((a, b) => a.localeCompare(b));
+    const linhas = setores.map((s) => {
+      const cels = dias.map((d) => ps.filter((p) => (p.setor ?? "sem setor") === s && p.data === d)
+        .sort((a, b) => a.inicio.localeCompare(b.inicio) || a.id - b.id)
+        .map((p) => `${hora(p.inicio)}–${hora(p.fim)} ${p.furo ? "**FURO**" : primeiroEUltimo(p.profissional_nome) || "sem nome"}`)
+        .join("<br>") || "—");
+      return `| ${celula(s)} | ${cels.map(celula).join(" | ")} |`;
+    });
+    blocos.push(`\n### ${h}\n${cab}\n${linhas.join("\n")}`);
+  }
+  return blocos.join("\n");
+}
+
+/** Dias de ini a fim (inclusive), AAAA-MM-DD. */
+export function diasEntre(ini: string, fim: string): string[] {
+  const out: string[] = [];
+  for (let d = new Date(ini + "T12:00:00Z"); d.toISOString().slice(0, 10) <= fim; d.setUTCDate(d.getUTCDate() + 1)) out.push(d.toISOString().slice(0, 10));
+  return out;
+}
