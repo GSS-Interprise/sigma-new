@@ -47,6 +47,8 @@ import { EspecialidadeRqe, formatarEspecialidade, lerRqeDoTexto, linhaIncompleta
 import { UnidadeMultiSelect } from "./UnidadeMultiSelect";
 import { BlacklistSection } from "./BlacklistSection";
 import { BloqueioTemporarioSection } from "./BloqueioTemporarioSection";
+import { NaoContratarAviso, NaoContratarSection } from "./NaoContratar";
+import { ContratoMedicoSection } from "./ContratoMedicoSection";
 import { LeadEtiquetasDropdown } from "./LeadEtiquetasDropdown";
 import { PhoneEmailArrayFields } from "@/components/leads/PhoneEmailArrayFields";
 import { useLeadHistoricoUnreadCount } from "@/hooks/useLeadHistoricoVisualizacoes";
@@ -1715,6 +1717,9 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
               </div>
             </DialogHeader>
 
+            {/* "Não contratar" (05/12): aviso no topo, visível em qualquer aba. */}
+            {!isNewLead && <NaoContratarAviso leadId={leadId} />}
+
             <Tabs value={activeTab} onValueChange={setActiveTab} className="flex-1 flex flex-col overflow-hidden">
               {/* Fase C — Agrupamento de 7 abas em 2 grupos pra reduzir carga cognitiva.
                   Perfil = quem é o medico. Atividade = o que ele fez / vamos fazer. */}
@@ -2361,7 +2366,8 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                 {/* Na GSS: plantões, hospitais, produção e campanhas do médico */}
                 <TabsContent value="na-gss" className="m-0 h-full overflow-hidden">
                   <ScrollArea className="h-full w-full">
-                    <div className="p-4">
+                    <div className="p-4 space-y-5">
+                      {medicoVinculado?.id && <ContratoMedicoSection medicoId={medicoVinculado.id} />}
                       <HistoricoGssMedico medicoId={medicoVinculado?.id} />
                     </div>
                   </ScrollArea>
@@ -2417,7 +2423,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                       {/* Bloco: Controle de Disparos */}
                       <div className="rounded-xl border bg-card p-5 space-y-4">
                         <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-                          Controle de Disparos
+                          Restrições
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <BlacklistSection 
@@ -2429,6 +2435,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                             leadId={leadId}
                             nome={editedData.nome}
                           />
+                          <NaoContratarSection leadId={leadId} />
                         </div>
                       </div>
 

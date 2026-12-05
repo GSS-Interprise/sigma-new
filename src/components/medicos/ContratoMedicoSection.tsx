@@ -1,0 +1,110 @@
+// Contrato do médico na aba "Na GSS" (Projeto Ramone 5, 05/12/2026). Pergunta: "qual é o contrato dele?".
+// Lê medico_documentos do tipo contrato_aditivo (os 140 que já estavam no Sigma, antes só na aba OLD para admin).
+// Os contratos do Drive da GSS entram aqui quando o acesso for liberado (subtarefa "Importar os contratos do Drive").
+// Anexar: mesmo bucket e mesmas regras da Documentação (admin, gestor de captação e de contratos).
+import { useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { ptBR } from "date-fns/locale";
+import { ExternalLink, FileSignature, Loader2, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- RPC nova fora dos tipos gerados
+const db = supabase as any;
+
+type Doc = { id: string; arquivo_nome: string; arquivo_path: string; url_externa: string | null; data_emissao: string | null; data_validade: string | null; created_at: string };
+
+const BUCKET = "medicos-documentos";
+const nomeSeguro = (n: string) => n.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-zA-Z0-9._-]/g, "_");
+
+export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const input = useRef<HTMLInputElement>(null);
+
+  const q = useQuery({
+    queryKey: ["medico-contratos", medicoId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("medico_documentos")
+        .select("id, arquivo_nome, arquivo_path, url_externa, data_emissao, data_validade, created_at")
+        .eq("medico_id", medicoId).eq("tipo_documento", "contrato_aditivo")
+        .order("created_at", { ascending: false }).order("id");
+      if (error) throw error;
+      return (data ?? []) as Doc[];
+    },
+  });
+  // Mesmos papéis da regra de inserção de medico_documentos.
+  const pode = useQuery({
+    queryKey: ["pode-marcar-nao-contratar", user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => (await db.rpc("pode_marcar_nao_contratar", { p_user: user!.id })).data === true,
+    staleTime: 10 * 60_000,
+  });
+
+  const anexar = useMutation({
+    mutationFn: async (file: File) => {
+      const path = `${medicoId}/${Date.now()}_${nomeSeguro(file.name)}`;
+      const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
+      if (up.error) throw up.error;
+      const { error } = await supabase.from("medico_documentos").insert({
+        medico_id: medicoId, arquivo_path: path, arquivo_nome: file.name, tipo_documento: "contrato_aditivo", uploaded_by: user?.id,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["medico-contratos", medicoId] }); toast.success("Contrato anexado."); },
+    onError: (e: Error) => toast.error(`Não anexou: ${e.message}`),
+  });
+
+  async function abrir(d: Doc) {
+    if (d.url_externa) { window.open(d.url_externa, "_blank", "noopener"); return; }
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(d.arquivo_path, 3600);
+    if (error || !data) { toast.error("Não deu para abrir o arquivo."); return; }
+    window.open(data.signedUrl, "_blank", "noopener");
+  }
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><FileSignature className="h-4 w-4 text-muted-foreground" />Contrato</h3>
+        {pode.data && (
+          <>
+            <input ref={input} type="file" accept=".pdf,.doc,.docx,image/*" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) anexar.mutate(f); e.target.value = ""; }} />
+            <Button variant="outline" size="sm" className="gap-1.5" disabled={anexar.isPending} onClick={() => input.current?.click()}>
+              {anexar.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              Anexar contrato
+            </Button>
+          </>
+        )}
+      </div>
+      {q.isLoading ? <Skeleton className="h-12 w-full" />
+        : q.error ? <p className="text-sm text-red-700">Não deu para carregar os contratos: {(q.error as Error).message}</p>
+        : !q.data!.length ? (
+          <p className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
+            Nenhum contrato no Sigma ainda. Os contratos do Drive da GSS entram aqui quando o acesso for liberado.
+          </p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {q.data!.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium" title={d.arquivo_nome}>{d.arquivo_nome}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Anexado em {format(new Date(d.created_at), "dd/MM/yyyy", { locale: ptBR })}
+                    {d.data_validade ? ` · vale até ${format(new Date(`${d.data_validade}T12:00:00`), "dd/MM/yyyy", { locale: ptBR })}` : ""}
+                  </p>
+                </div>
+                <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" onClick={() => abrir(d)}>
+                  <ExternalLink className="h-3.5 w-3.5" />Abrir
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  );
+}

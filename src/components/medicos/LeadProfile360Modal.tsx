@@ -54,6 +54,7 @@ import { toast } from "sonner";
 import { NovaCampanhaProspeccaoDialog } from "@/components/campanhas/NovaCampanhaProspeccaoDialog";
 import { LeadConversaUnificada } from "@/components/campanhas/acompanhamento/LeadConversaUnificada";
 import { LeadResumoRelacionamento } from "./LeadResumoRelacionamento";
+import { NaoContratarAviso } from "./NaoContratar";
 
 /**
  * F2.9 — Modal de perfil 360 do lead.
@@ -250,6 +251,8 @@ export function LeadProfile360Modal({ open, onOpenChange, leadId }: Props) {
             Perfil 360º
           </DialogTitle>
         </DialogHeader>
+        {/* Mesmo aviso da ficha completa: quem só abre o 360 também precisa ver o "não contratar". */}
+        <NaoContratarAviso leadId={leadId} />
 
         {perfilLoading ? (
           <div className="p-6 space-y-3">
