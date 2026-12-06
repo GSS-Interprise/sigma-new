@@ -1,0 +1,31 @@
+{
+  "dominio": "conhecimento",
+  "nota": "Casos da bateria de consistência (scripts/agente-consistencia.ts). A paridade conta direto em conhecimento_documentos e conhecimento_trechos, sem passar pela RPC conhecimento_buscar que a ferramenta usa. A base nasceu vazia em 06/12/2026: os casos valem com zero e continuam valendo quando os sócios subirem as reuniões.",
+  "casos": [
+    {
+      "nome": "recentes",
+      "pergunta": "Quais reuniões e atas estão no Sigma?",
+      "ferramenta": "conhecimento_recentes",
+      "argumentos": {},
+      "paridade": {
+        "itens": "select count(*) from conhecimento_documentos",
+        "lidos": "select count(*) from conhecimento_documentos where leitura_status = 'ok'"
+      }
+    },
+    {
+      "nome": "buscar_pagamento",
+      "pergunta": "O que falamos em reunião sobre atraso de pagamento?",
+      "ferramenta": "conhecimento_buscar",
+      "argumentos": { "pergunta": "atraso pagamento" },
+      "paridade": {
+        "trechos": "select least(6, count(*)) from conhecimento_trechos t where t.tsv @@ websearch_to_tsquery('portuguese', unaccent('atraso pagamento'))"
+      }
+    },
+    {
+      "nome": "guia",
+      "pergunta": "Guia do domínio conhecimento.",
+      "ferramenta": "sigma_guia",
+      "argumentos": { "dominio": "conhecimento" }
+    }
+  ]
+}

@@ -33,7 +33,7 @@ import {
   LayoutGrid,
   FolderCheck,
   UserPlus,
-  ExternalLink } from "lucide-react";
+  ExternalLink, BookOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -119,6 +119,8 @@ const navigationGroups: NavGroup[] = [
       { name: "BI", href: "/bi", icon: BarChart3, modulo: "bi" },
       { name: "Atividades de Campo", href: "/atividades-campo", icon: Footprints, adminOrLeader: true },
       { name: "Financeiro", href: "/financeiro", icon: DollarSign, modulo: "financeiro" },
+      // Reuniões e atas (Projeto Ramone 10, 06/12): reunião de diretoria é sigilosa, só sócios.
+      { name: "Reuniões e atas", href: "/reunioes-e-atas", icon: BookOpen, diretoria: true },
       // RH mora no Talentos GSS (outro sistema, outro banco: login proprio). Por ora so socios e admin.
       { name: "RH (Talentos)", href: "https://talentosgss.com/painel", icon: UserPlus, diretoria: true, externo: true },
       // Oculto do menu em 24/11 (Raul: pouco usado); a rota continua valendo por URL.

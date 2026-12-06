@@ -177,10 +177,12 @@ const SCOPES = [
 // In-memory cache: subject email -> { token, expiresAt }
 const tokenCache = new Map<string, { token: string; expiresAt: number }>()
 
-export async function getImpersonatedAccessToken(subjectEmail: string): Promise<string> {
+// scopes: padrão = agenda. Outros escopos (Drive, Meet) só funcionam se o client id da conta de serviço tiver esses
+// escopos liberados na delegação em domínio do Admin do Google da GSS.
+export async function getImpersonatedAccessToken(subjectEmail: string, scopes: string = SCOPES): Promise<string> {
   const sa = getSA()
   if (!sa) throw new Error('sa_not_configured')
-  const key = subjectEmail.toLowerCase()
+  const key = `${subjectEmail.toLowerCase()}|${scopes}`
   const cached = tokenCache.get(key)
   if (cached && cached.expiresAt > Date.now() + 60_000) return cached.token
 
@@ -190,7 +192,7 @@ export async function getImpersonatedAccessToken(subjectEmail: string): Promise<
   const claims = {
     iss: sa.client_email,
     sub: subjectEmail,
-    scope: SCOPES,
+    scope: scopes,
     aud: tokenUri,
     iat: now,
     exp: now + 3600,

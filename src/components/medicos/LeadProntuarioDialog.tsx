@@ -49,6 +49,7 @@ import { BlacklistSection } from "./BlacklistSection";
 import { BloqueioTemporarioSection } from "./BloqueioTemporarioSection";
 import { NaoContratarAviso, NaoContratarSection } from "./NaoContratar";
 import { ContratoMedicoSection } from "./ContratoMedicoSection";
+import { ReunioesMedicoSection } from "./ReunioesMedicoSection";
 import { LeadEtiquetasDropdown } from "./LeadEtiquetasDropdown";
 import { PhoneEmailArrayFields } from "@/components/leads/PhoneEmailArrayFields";
 import { useLeadHistoricoUnreadCount } from "@/hooks/useLeadHistoricoVisualizacoes";
@@ -2368,6 +2369,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                   <ScrollArea className="h-full w-full">
                     <div className="p-4 space-y-5">
                       {medicoVinculado?.id && <ContratoMedicoSection medicoId={medicoVinculado.id} />}
+                      {medicoVinculado?.id && <ReunioesMedicoSection medicoId={medicoVinculado.id} />}
                       <HistoricoGssMedico medicoId={medicoVinculado?.id} />
                     </div>
                   </ScrollArea>

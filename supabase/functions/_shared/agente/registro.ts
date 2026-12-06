@@ -12,6 +12,7 @@ import { processos } from "./dominios/processos.ts";
 import { atendimento } from "./dominios/atendimento.ts";
 import { conversas } from "./dominios/conversas.ts";
 import { tarefas } from "./dominios/tarefas.ts";
+import { conhecimento } from "./dominios/conhecimento.ts";
 
 /** Domínio anunciado mas sem ferramenta: o agente sabe que existe e diz "ainda não disponível". */
 function emBreve(id: string, titulo: string, resumo: string): Dominio {
@@ -33,6 +34,8 @@ export const DOMINIOS: Dominio[] = [
   conversas,
   // Tarefas pessoais (Ramone e Maikon, 02/12): só as da própria pessoa. Nasce sem papel; o admin libera.
   tarefas,
+  // Reuniões e atas (Projeto Ramone 10, 06/12): reunião de diretoria é sigilosa. Nasce sem papel; o admin libera.
+  conhecimento,
   emBreve("crm", "CRM geral", "ficha de médicos e hospitais, vagas abertas e histórico do lead."),
 ];
 
