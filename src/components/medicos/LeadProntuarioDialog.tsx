@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { lerErroCadastroLead } from "@/lib/erroCadastroLead";
 import {
   User, FileText, History, UserCheck, ExternalLink,
   ArrowRight, CheckCircle2, Send, CreditCard, Landmark,
@@ -67,6 +68,8 @@ export interface LeadProntuarioDialogProps {
   initialCnpj?: string;
   /** Depois de criar o lead, em vez de fechar, o pai abre o prontuário dele (Kanban de Médicos). */
   onLeadCriado?: (leadId: string) => void;
+  /** Médico repetido: o aviso ganha o botão "Abrir cadastro" e o pai troca para o cadastro que já existe. */
+  onAbrirExistente?: (leadId: string) => void;
 }
 
 // Relê o lead e as propostas no banco (não no que está na tela, que pode estar velho) e recusa o envio a Contratos se
@@ -88,7 +91,7 @@ async function lerLeadCompletoParaContratos(leadId: string) {
 // Estilo para inputs invisíveis que mostram borda apenas no hover/focus
 const invisibleInputClass = "border-transparent bg-transparent hover:border-input hover:bg-muted/30 focus:border-input focus:bg-muted/30 transition-all h-8 px-2";
 
-export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = false, createAsCorpoClinico = false, initialCpf, initialCnpj, onLeadCriado }: LeadProntuarioDialogProps) {
+export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = false, createAsCorpoClinico = false, initialCpf, initialCnpj, onLeadCriado, onAbrirExistente }: LeadProntuarioDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
@@ -783,7 +786,17 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
       }
     },
     onError: (error: any) => {
-      toast.error(error.message || 'Erro ao salvar alterações');
+      const { mensagem, leadExistenteId } = lerErroCadastroLead(error, 'Erro ao salvar alterações');
+      if (leadExistenteId && onAbrirExistente && leadExistenteId !== leadId) {
+        // fica na tela até a pessoa decidir: o próximo passo é abrir o cadastro que já existe, não criar outro
+        toast.error(mensagem, {
+          duration: 20000,
+          action: { label: 'Abrir cadastro', onClick: () => onAbrirExistente(leadExistenteId) },
+          classNames: { actionButton: '!h-11 sm:!h-8 !px-3 !text-sm' },
+        });
+        return;
+      }
+      toast.error(mensagem);
     },
   });
 
@@ -1589,14 +1602,22 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[92vw] max-w-[92vw] h-[97vh] max-h-[97vh] p-0 gap-0 overflow-hidden">
+      <DialogContent
+        className="w-[92vw] max-w-[92vw] h-[97vh] max-h-[97vh] p-0 gap-0 overflow-hidden"
+        // clique no aviso (botão Abrir cadastro do médico repetido) não conta como clique fora: o modal fica aberto
+        onInteractOutside={(e) => {
+          const alvo = (e.detail?.originalEvent?.target ?? e.target) as Element | null;
+          if (alvo?.closest?.('[data-sonner-toaster]')) e.preventDefault();
+        }}
+      >
         <div className="flex h-full overflow-hidden">
           {/* Main Content */}
           <div className="flex-1 flex flex-col overflow-hidden min-w-0">
             <DialogHeader className="px-4 py-3 border-b">
               {/* Cabeçalho (22/11): em 1024 px os botões empurravam o nome para 4 linhas e cortavam "Banco de Interesse".
-                  Botões não encolhem; abaixo de xl os secundários ficam só com ícone (dica no title) e o nome trunca. */}
-              <div className="flex items-center justify-between gap-3">
+                  Botões não encolhem; abaixo de xl os secundários ficam só com ícone (dica no title) e o nome trunca.
+                  No celular (26/11) nome e botões empilham, e abaixo de lg (sem a coluna de canais) o pr-8 deixa o X livre. */}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 pr-8 lg:pr-0">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="p-2 rounded-full bg-primary/10 shrink-0">
                     <User className="h-5 w-5 text-primary" />
@@ -1766,10 +1787,12 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                 const abasPerfil = ["dados", "propostas", "perfil-ia", "registro", "curriculo", "na-gss"];
                 const isPerfil = abasPerfil.includes(activeTab);
                 const cols = isPerfil ? (medicoVinculado?.id ? 6 : 5) : canViewOld ? 4 : 3;
+                // abas rolam na horizontal quando não cabem (1024 e celular), em vez de espremer "CRM e CNES"
                 return (
+                  <div className="mx-4 flex-shrink-0 overflow-x-auto">
                   <TabsList
-                    className="grid mx-4 flex-shrink-0 w-auto"
-                    style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+                    className="grid w-max min-w-full"
+                    style={{ gridTemplateColumns: `repeat(${cols}, minmax(max-content, 1fr))` }}
                   >
                     {isPerfil ? (
                       <>
@@ -1828,6 +1851,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                       </>
                     )}
                   </TabsList>
+                  </div>
                 );
               })()}
 
@@ -1865,7 +1889,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                               />
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3 min-w-0">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                               <div className="space-y-1 min-w-0">
                                 <label className="text-xs text-muted-foreground flex items-center gap-1.5">
                                   <CreditCard className="h-3 w-3" />
@@ -2055,7 +2079,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                               Dados da Profissão
                             </h4>
 
-                            <div className="grid grid-cols-2 gap-3 min-w-0">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                               <div className="space-y-1">
                                 <label className="text-xs text-muted-foreground flex items-center gap-1.5">
                                   <Stethoscope className="h-3 w-3" />
@@ -2144,7 +2168,7 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                               Dados Contratuais e Bancários
                             </h4>
 
-                            <div className="grid grid-cols-2 gap-3 min-w-0">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                               <div className="space-y-1">
                                 <label className="text-xs text-muted-foreground flex items-center gap-1.5">
                                   <Building2 className="h-3 w-3" />
@@ -3259,8 +3283,9 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
             </Tabs>
           </div>
 
-          {/* Channels Sidebar - WhatsApp / Instagram / LinkedIn */}
-          <div className="w-[380px] flex-shrink-0 border-l bg-muted/20 flex flex-col">
+          {/* Channels Sidebar - WhatsApp / Instagram / LinkedIn. Abaixo de 1024 px ela tomava a largura toda (380 px
+              fixos) e o prontuário ficava com 0 px, em branco no celular: some ali e o cadastro ocupa a tela. */}
+          <div className="hidden lg:flex w-[380px] flex-shrink-0 border-l bg-muted/20 flex-col">
             {leadId && <LeadChannelsSidebar leadId={leadId} activeConversaIdOverride={sidebarConversaId} />}
           </div>
         </div>
