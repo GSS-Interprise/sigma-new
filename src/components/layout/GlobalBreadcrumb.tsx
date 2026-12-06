@@ -44,6 +44,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "painel-de-conversas": "Painel de conversas",
   "documentos-empresa": "Documentos da empresa",
   "reunioes-e-atas": "Reuniões e atas",
+  "envio-de-escalas": "Envio de escalas",
   "numeros-whatsapp": "Números WhatsApp",
 };
 

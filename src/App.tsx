@@ -39,6 +39,7 @@ import TempoDeResposta from "./pages/TempoDeResposta";
 import PainelConversas from "./pages/PainelConversas";
 import DocumentosEmpresa from "./pages/DocumentosEmpresa";
 import BaseConhecimento from "./pages/BaseConhecimento";
+import EnvioEscalas from "./pages/EnvioEscalas";
 import Vagas from "./pages/Vagas";
 import Noticias from "./pages/Noticias";
 import Parecer from "./pages/Parecer";
@@ -157,6 +158,7 @@ const App = () => (
             <Route path="/documentos-empresa" element={<ProtectedRoute><DocumentosEmpresa /></ProtectedRoute>} />
             {/* Reuniões e atas (Projeto Ramone 10): só sócios; a própria página barra o resto. */}
             <Route path="/reunioes-e-atas" element={<ProtectedRoute><BaseConhecimento /></ProtectedRoute>} />
+            <Route path="/envio-de-escalas" element={<ProtectedRoute><EnvioEscalas /></ProtectedRoute>} />
             <Route path="/contratos" element={<ProtectedRoute><PermissionRoute modulo="contratos"><Contratos /></PermissionRoute></ProtectedRoute>} />
             <Route path="/relacionamento-medico" element={<ProtectedRoute><PermissionRoute modulo="relacionamento"><RelacionamentoMedico /></PermissionRoute></ProtectedRoute>} />
             <Route path="/medicos" element={<ProtectedRoute><PermissionRoute modulo="medicos"><Medicos /></PermissionRoute></ProtectedRoute>} />

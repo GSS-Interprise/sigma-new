@@ -154,3 +154,7 @@ verify_jwt = false
 # Ponte para a API da Zenvia (25/11): só chave de serviço, checada no código.
 [functions.zenvia-api]
 verify_jwt = false
+
+# Envio da escala do dia 20 (06/12): cron (service role) e tela; auth checada no código.
+[functions.escala-envio]
+verify_jwt = false

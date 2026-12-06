@@ -33,7 +33,7 @@ import {
   LayoutGrid,
   FolderCheck,
   UserPlus,
-  ExternalLink, BookOpen } from "lucide-react";
+  ExternalLink, BookOpen, MailCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
@@ -59,6 +59,7 @@ type NavItem = {
   adminOnly?: boolean;
   adminOrLeader?: boolean;
   diretoria?: boolean; // admin ou diretoria (os sócios da GSS)
+  diretoriaOuModulo?: Modulo; // sócios OU quem visualiza este módulo (mesma regra da RLS do recurso)
   captacao?: CaptacaoPermission; // além do módulo, exige esta permissão de captação (admin passa)
   algumModulo?: Modulo[]; // aparece para quem visualiza QUALQUER um destes módulos
   externo?: boolean; // outro sistema: abre em nova aba (href absoluto)
@@ -103,6 +104,8 @@ const navigationGroups: NavGroup[] = [
       // { name: "Relacionamento", href: "/relacionamento-medico", icon: Activity, modulo: "relacionamento" },
       // Oculto do menu em 24/11 (Raul: pouco usado); a rota continua valendo por URL.
       // { name: "Escalas", href: "/escalas", icon: Calendar, modulo: "escalas" },
+      // Envio da escala do mês seguinte por e-mail (Projeto Ramone 2, 06/12): mesma regra de pode_gerir_envio_escala.
+      { name: "Envio de escalas", href: "/envio-de-escalas", icon: MailCheck, diretoriaOuModulo: "escalas" },
       { name: "Clientes e Contratos", href: "/contratos", icon: FileText, modulo: "contratos" },
       // Saiu de dentro de Clientes e Contratos em 25/11 (Bianca): Financeiro e Licitação também cuidam das certidões.
       { name: "Documentos da empresa", href: "/documentos-empresa", icon: FolderCheck, algumModulo: ["contratos", "licitacoes", "financeiro"] },
@@ -154,6 +157,9 @@ export function Sidebar() {
     if (item.adminOnly) return isAdmin;
     if (item.adminOrLeader) return isAdmin || isLeader;
     if (item.diretoria) return isAdmin || !!userRoles?.some((r) => r.role === "diretoria");
+    if (item.diretoriaOuModulo) {
+      return isAdmin || !!userRoles?.some((r) => r.role === "diretoria") || hasPermission(item.diretoriaOuModulo, "visualizar");
+    }
     if (item.captacao && !isAdmin && !hasCaptacaoPermission(item.captacao)) return false;
     if (item.algumModulo) return isAdmin || item.algumModulo.some((m) => hasPermission(m, "visualizar"));
     const modulo = item.modulo;
