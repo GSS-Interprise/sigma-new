@@ -304,6 +304,60 @@ async function clausulas(ctx: Ctx, a: Record<string, unknown>): Promise<Resultad
   };
 }
 
+// Contrato de um médico (06/12/2026, Projeto Ramone 5): o texto dos contratos dos médicos (medico_documentos do tipo
+// contrato_aditivo, extraído dos PDFs) em medico_contrato_trechos, com a mesma busca das cláusulas dos hospitais.
+// Sem pergunta, traz o essencial (objeto, valores, vigência, rescisão). Médico pedido pelo nome; vários = pergunta qual.
+const MAX_TRECHOS_MEDICO = 6;
+const ESSENCIAL_MEDICO = "objeto valor remuneração pagamento prazo vigência rescisão";
+type MedicoComContrato = { medico_id: string; nome: string; contratos: number; com_texto: number };
+type TrechoMedico = { medico_id: string; documento_id: string; arquivo: string; ordem: number; trecho: string; relevancia: number };
+
+async function frescorMedico(ctx: Ctx): Promise<Fonte> {
+  const { data } = await ctx.svc.from("medico_documentos").select("updated_at").eq("tipo_documento", "contrato_aditivo")
+    .order("updated_at", { ascending: false }).order("id").limit(1).maybeSingle();
+  return { nome: `${FONTE}, contratos dos médicos (PDFs)`, atualizado_em: data?.updated_at ?? null };
+}
+
+async function contratoMedico(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const busca = String(a.medico ?? "").trim();
+  if (busca.length < 3) throw new ErroFerramenta("informe o nome do médico");
+  const pergunta = String(a.pergunta ?? "").trim();
+  const fonte = await frescorMedico(ctx);
+  const { data: ms, error: em } = await ctx.svc.rpc("agente_medicos_com_contrato", { p_busca: busca });
+  if (em) throw em;
+  const medicos = (ms || []) as MedicoComContrato[];
+  if (!medicos.length) {
+    const texto = `Nenhum médico com contrato no Sigma casa com "${busca}". O contrato dele pode ainda não ter sido anexado (os do Drive da GSS ainda estão entrando).`;
+    return { resumo: texto, dados: { aviso: texto }, totais: { contratos: 0, trechos: 0 }, fonte };
+  }
+  if (medicos.length > 1) {
+    const texto = `"${busca}" casa com ${medicos.length} médicos com contrato. Pergunte qual: ${medicos.slice(0, 8).map((m) => m.nome).join("; ")}`;
+    return { resumo: texto, dados: { aviso: texto, medicos: medicos.map((m) => m.medico_id) }, fonte };
+  }
+  const m = medicos[0];
+  const consulta = pergunta.length >= 3 ? expandirConsulta(pergunta) : ESSENCIAL_MEDICO;
+  const { data, error } = await ctx.svc.rpc("medico_contrato_buscar_trechos", { p_consulta: consulta, p_medico_ids: [m.medico_id], p_limite: MAX_TRECHOS_MEDICO });
+  if (error) throw error;
+  const ts = (data || []) as TrechoMedico[];
+  const totais = { contratos: m.contratos, trechos: ts.length };
+  const semTexto = m.contratos - m.com_texto;
+  const avisoScan = semTexto > 0 ? ` ${semTexto} ${semTexto === 1 ? "arquivo é PDF escaneado" : "arquivos são PDF escaneado"} e não entra na busca.` : "";
+  if (!ts.length) {
+    return {
+      resumo: `${m.nome} tem ${m.contratos} ${m.contratos === 1 ? "contrato" : "contratos"} no Sigma, e nenhum trecho fala de "${pergunta || "objeto e valores"}".${avisoScan}`,
+      dados: { medico: m.medico_id, pergunta, trechos: [] }, totais, fonte,
+    };
+  }
+  const corpo = ts.map((t) => `- **${t.arquivo.replace(/\s+/g, " ").trim()}**\n  > ${janelaDoTrecho(t.trecho, consulta)}`).join("\n");
+  return {
+    resumo: `**${m.nome}**: ${ts.length} ${ts.length === 1 ? "trecho" : "trechos"} dos ${m.contratos} contratos no Sigma${pergunta ? ` sobre "${pergunta}"` : " (objeto, valores, vigência e rescisão)"}, do mais ao menos relevante.${avisoScan}`,
+    corpo: "\n" + corpo,
+    dados: { medico: m.medico_id, pergunta, trechos: ts.map((t) => [t.documento_id, t.ordem]) },
+    totais,
+    fonte,
+  };
+}
+
 async function frescorTexto(ctx: Ctx): Promise<Fonte> {
   const { data } = await ctx.svc.from("contrato_anexo_leitura").select("lido_em").order("lido_em", { ascending: false }).order("anexo_id").limit(1).maybeSingle();
   return { nome: `${FONTE}, texto dos PDFs lido`, atualizado_em: data?.lido_em ?? null };
@@ -312,9 +366,9 @@ async function frescorTexto(ctx: Ctx): Promise<Fonte> {
 export const contratos: Dominio = {
   id: "contratos",
   titulo: "Contratos",
-  versao: "1.1.0",
+  versao: "1.2.0",
   status: "ativo",
-  resumo: "contratos com clientes: panorama, vencimentos, situação de um contrato (itens, aditivos, reajustes), itens por serviço e o texto das cláusulas (PDFs anexados).",
+  resumo: "contratos com clientes: panorama, vencimentos, situação de um contrato (itens, aditivos, reajustes), itens por serviço e o texto das cláusulas (PDFs anexados); e o contrato de cada médico (valores, obrigações, rescisão).",
   frescor,
   guia: {
     proposito: "Responde sobre os contratos da GSS com clientes (hospitais, prefeituras) cadastrados na tela de Contratos do Sigma. Os números batem com os cartões da tela: ativos, vencidos, a vencer em 30 dias, pendência e sem anexo.",
@@ -333,16 +387,18 @@ export const contratos: Dominio = {
       { pergunta: "Como está o contrato de X / quais os itens e valores do contrato nº N", ferramenta: "contratos_contrato" },
       { pergunta: "Quanto cobramos de X / quais contratos têm o serviço Y", ferramenta: "contratos_itens" },
       { pergunta: "O que o contrato diz sobre X / de quem é o valor de Y / qual a regra de multa, rescisão, pagamento, particular", ferramenta: "contratos_clausulas", observacao: "pergunta = o assunto em poucas palavras; contrato = cliente ou número, se a pessoa citou" },
+      { pergunta: "O que diz o contrato do médico X / quanto o Dr. X recebe / o que ele pode e não pode / multa, rescisão, exclusividade do médico", ferramenta: "contratos_medico", observacao: "medico = nome; pergunta = o assunto (vazio = objeto, valores, vigência e rescisão)" },
     ],
     regras: [
       "Contrato vencido é o que a tela mostra como vencido: diga que pode ser renovação não lançada, não afirme que o serviço parou.",
       "Valores são os cadastrados no contrato (estimado e unitário por item); não some faturamento nem calcule margem.",
       "Contrato pedido por parte do nome ou número; se a ferramenta disser que casa com vários, pergunte qual.",
       "Cláusula: responda só com o que o trecho diz, citando o contrato e o arquivo; se nenhum trecho responde, diga que o contrato não trata disso (ou que pode ser PDF escaneado) e não deduza.",
+      "Contrato de médico: responda com o trecho e o nome do arquivo; se o médico não aparece, diga que o contrato dele ainda não está no Sigma, sem afirmar que ele não tem contrato.",
     ],
     limites: [
       "Não tem faturamento, notas, pagamentos nem margem (isso é do Financeiro).",
-      "Não tem as abas Dr. Escala, Dr. Oportunidade nem os contratos dos médicos (vencimentos dos médicos).",
+      "Não tem as abas Dr. Escala nem Dr. Oportunidade. Contratos dos médicos: só os anexados no Sigma (os do Drive da GSS ainda estão entrando).",
       "Lê o texto dos PDFs anexados ao contrato (cláusulas); PDF escaneado só como imagem ainda fica de fora.",
       "Não cria, edita nem renova contrato: só leitura.",
     ],
@@ -385,6 +441,16 @@ export const contratos: Dominio = {
         contrato: { type: "string", description: "Opcional: cliente (hospital, prefeitura, cidade) ou número do contrato" },
       }, required: ["pergunta"] },
       executar: clausulas,
+    },
+    {
+      nome: "contratos_medico",
+      titulo: "Contrato de um médico",
+      descricao: "Trechos do contrato de um médico com a GSS (PDFs anexados na ficha dele): valores, obrigações, o que pode e não pode, multa, rescisão. Sem pergunta, traz objeto, valores, vigência e rescisão.",
+      inputSchema: { type: "object", properties: {
+        medico: { type: "string", description: "Nome do médico (pode ser parte do nome)" },
+        pergunta: { type: "string", description: "Opcional: assunto em poucas palavras (ex.: valor por laudo, exclusividade, rescisão)" },
+      }, required: ["medico"] },
+      executar: contratoMedico,
     },
   ],
   prompts: [

@@ -50,6 +50,19 @@
       "paridade": {
         "trechos": "select least(6, count(*)) from contrato_texto_trechos t where t.tsv @@ websearch_to_tsquery('portuguese', unaccent('seguro responsabilidade civil'))"
       }
+    },
+    {
+      "nome": "contrato_medico_laudo",
+      "pergunta": "Quanto a Dra. Sandra Ercinel recebe por laudo de tomografia?",
+      "ferramenta": "contratos_medico",
+      "argumentos": {
+        "medico": "Sandra Ercinel",
+        "pergunta": "laudo tomografia"
+      },
+      "paridade": {
+        "contratos": "select count(*) from medico_documentos where tipo_documento = 'contrato_aditivo' and medico_id = 'dfb60684-9851-4285-952b-79b91161da4d'",
+        "trechos": "select least(6, count(*)) from medico_contrato_trechos t where t.medico_id = 'dfb60684-9851-4285-952b-79b91161da4d' and t.tsv @@ websearch_to_tsquery('portuguese', unaccent('laudo tomografia'))"
+      }
     }
   ]
 }
