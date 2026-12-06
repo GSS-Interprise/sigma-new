@@ -50,12 +50,15 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
       const path = `${medicoId}/${Date.now()}_${nomeSeguro(file.name)}`;
       const up = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type });
       if (up.error) throw up.error;
-      const { error } = await supabase.from("medico_documentos").insert({
+      const { data, error } = await supabase.from("medico_documentos").insert({
         medico_id: medicoId, arquivo_path: path, arquivo_nome: file.name, tipo_documento: "contrato_aditivo", uploaded_by: user?.id,
-      });
+      }).select("id").single();
       if (error) throw error;
+      // Lê o texto para a IA saber do contrato (medico-contrato-ler). Sem esperar: OCR de escaneado leva até 2 min, e
+      // se a chamada falhar o cron medico-contratos-ler pega em até 10 min.
+      supabase.functions.invoke("medico-contrato-ler", { body: { documento_ids: [data.id] } }).catch(() => {});
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["medico-contratos", medicoId] }); toast.success("Contrato anexado."); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["medico-contratos", medicoId] }); toast.success("Contrato anexado. A IA passa a responder sobre ele em instantes."); },
     onError: (e: Error) => toast.error(`Não anexou: ${e.message}`),
   });
 

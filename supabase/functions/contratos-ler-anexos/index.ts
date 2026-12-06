@@ -5,87 +5,14 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
+import { CotaGemini, MAX_BYTES_OCR, ocrGemini } from "../_shared/gemini_ocr.ts";
 import { BUCKETS, MIN_TEXTO, PROMPT_OCR, entradaOcr, gravarTexto, local, paginasDoOcr } from "../_shared/contratos_texto.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
-const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// Cota diária do plano gratuito é por modelo. O gemini-3.5-flash-lite é da conversas-classificar (27/11 o OCR dos 36
-// escaneados esgotou a cota dele e parou a classificação). OCR usa outros modelos, na ordem; 429 passa para o próximo.
-const MODELOS_OCR = ["gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-flash-lite-latest"];
-// Files API aceita até 2 GB; o teto é para o OCR caber no tempo da rodada.
-const MAX_BYTES_OCR = 50 * 1024 * 1024;
-
+// OCR pelo Gemini: _shared/gemini_ocr.ts (o mesmo da leitura dos contratos dos médicos).
+const ocr = (chave: string, pdf: Blob) => ocrGemini(chave, pdf, PROMPT_OCR, MIN_TEXTO);
 const G = "https://generativelanguage.googleapis.com";
-// 429 do Gemini (cota por minuto, a mesma da conversas-classificar): não conta como tentativa, volta na próxima rodada.
-class CotaGemini extends Error {}
-
-// PDF escaneado vai pela Files API (upload resumable, corpo binário). Inline em base64 estourava o limite de CPU e
-// memória da edge (546) nos PDFs de 5 MB para cima e não aceita arquivo acima de 20 MB.
-async function subirPdf(chave: string, pdf: Blob): Promise<{ uri: string; name: string }> {
-  const ini = await fetch(`${G}/upload/v1beta/files`, {
-    method: "POST",
-    headers: {
-      "x-goog-api-key": chave, "Content-Type": "application/json", "X-Goog-Upload-Protocol": "resumable",
-      "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": String(pdf.size),
-      "X-Goog-Upload-Header-Content-Type": "application/pdf",
-    },
-    body: JSON.stringify({ file: { display_name: "contrato.pdf" } }),
-  });
-  const destino = ini.headers.get("x-goog-upload-url");
-  if (!ini.ok || !destino) throw new Error(`gemini upload ${ini.status}: ${(await ini.text()).slice(0, 160)}`);
-  const up = await fetch(destino, {
-    method: "POST",
-    headers: { "Content-Length": String(pdf.size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
-    body: pdf,
-  });
-  const j = await up.json().catch(() => ({}));
-  if (!up.ok || !j?.file?.uri) throw new Error(`gemini upload ${up.status}: ${JSON.stringify(j).slice(0, 160)}`);
-  let f = j.file;
-  for (let i = 0; i < 10 && f.state === "PROCESSING"; i++) {
-    await espera(2_000);
-    f = await (await fetch(`${G}/v1beta/${f.name}`, { headers: { "x-goog-api-key": chave } })).json();
-  }
-  if (f.state && f.state !== "ACTIVE") throw new Error(`gemini arquivo ${f.state}`);
-  return { uri: f.uri, name: f.name };
-}
-
-async function ocr(chave: string, pdf: Blob): Promise<string> {
-  const arq = await subirPdf(chave, pdf);
-  try {
-    let ultimo = "";
-    let cota = false;
-    for (const modelo of MODELOS_OCR) {
-    const r = await fetch(`${G}/v1beta/models/${modelo}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": chave, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ file_data: { mime_type: "application/pdf", file_uri: arq.uri } }, { text: PROMPT_OCR }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 65536 },
-      }),
-      signal: AbortSignal.timeout(110_000),
-    });
-    const corpo = await r.json().catch(() => ({}));
-    // Em 429 o nome da cota (por minuto, por dia, tokens) vem em details[].violations[].quotaId.
-    const cotas = (corpo?.error?.details ?? []).flatMap((d: any) => d?.violations ?? []).map((v: any) => v?.quotaId).filter(Boolean);
-    const msg = `gemini ${corpo?.error?.status || r.status}${cotas.length ? ` [${cotas.join(", ")}]` : ""}: ${String(corpo?.error?.message || "").slice(0, 120)}`;
-    if (r.status === 429) { ultimo = msg; cota = true; continue; }
-    // 503 (pico de demanda) e resposta vazia (finishReason RECITATION/SAFETY em transcrição literal): tenta o próximo.
-    if (r.status === 503) { ultimo = msg; continue; }
-    if (!r.ok) throw new Error(msg);
-    const c = corpo.candidates?.[0];
-    const txt = c?.content?.parts?.map((p: any) => p.text || "").join("") || "";
-    if (txt.replace(/\s/g, "").length >= MIN_TEXTO) return txt;
-    ultimo = `ocr vazio (${modelo}: ${c?.finishReason || corpo?.promptFeedback?.blockReason || "sem motivo"})`;
-    }
-    if (cota) throw new CotaGemini(ultimo);
-    throw new Error(ultimo);
-  } finally {
-    // Arquivo some sozinho em 48 h; apaga antes para o contrato não ficar guardado no Google.
-    await fetch(`${G}/v1beta/${arq.name}`, { method: "DELETE", headers: { "x-goog-api-key": chave } }).catch(() => {});
-  }
-}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
