@@ -4,7 +4,8 @@ import type { Indicador } from "@/components/licitacoes/LicitacoesKanban";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { LicitacoesKanban } from "@/components/licitacoes/LicitacoesKanban";
 import { Button } from "@/components/ui/button";
-import { Plus, RefreshCw, Search, Settings2, ChevronDown, Archive, CalendarClock, BarChart3 } from "lucide-react";
+import { Plus, RefreshCw, Search, Settings2, Archive, CalendarClock, BarChart3, MoreHorizontal } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { LicitacoesArquivadasDialog } from "@/components/licitacoes/LicitacoesArquivadasDialog";
 import { LicitacoesAgendaDialog } from "@/components/licitacoes/LicitacoesAgendaDialog";
 import { LicitacoesRelatorioDialog } from "@/components/licitacoes/LicitacoesRelatorioDialog";
@@ -277,11 +278,12 @@ export default function Licitacoes({ board = 'effecti' }: LicitacoesProps = {}) 
   const headerActions = (
     <TooltipProvider delayDuration={200}>
       <div className="flex items-center justify-between w-full gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">
+        {/* shrink-0: com os botões à direita o título era espremido e quebrava letra a letra (teste de 06/12) */}
+        <div className="shrink-0">
+          <h1 className="whitespace-nowrap text-xl font-semibold tracking-tight">
             {ehRobo ? 'Licitações (Robô PNCP)' : 'Licitações'}
           </h1>
-          <p className="text-xs text-muted-foreground">
+          <p className="hidden whitespace-nowrap text-xs text-muted-foreground 2xl:block">
             {ehRobo
               ? 'Editais captados direto do PNCP — em validação, ao lado da Effecti'
               : 'Gerencie licitações e editais'}
@@ -302,80 +304,48 @@ export default function Licitacoes({ board = 'effecti' }: LicitacoesProps = {}) 
               <TooltipContent>Agenda: disputas e tarefas</TooltipContent>
             </Tooltip>
           )}
-          {!ehRobo && (
+          {/* Ações de consulta num menu: com os 5 ícones soltos a barra vazava 177 px em 1024 (teste de 06/12) */}
+          <DropdownMenu>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" onClick={() => setRelatorioOpen(true)}>
-                  <BarChart3 className="h-4 w-4" />
-                </Button>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" aria-label="Mais ações">
+                    {syncLoading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <MoreHorizontal className="h-4 w-4" />}
+                  </Button>
+                </DropdownMenuTrigger>
               </TooltipTrigger>
-              <TooltipContent>Relatório e concorrentes</TooltipContent>
+              <TooltipContent>Mais ações</TooltipContent>
             </Tooltip>
-          )}
-          {!ehRobo && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-9 w-9 text-muted-foreground hover:text-foreground" onClick={() => setArquivadosOpen(true)}>
-                  <Archive className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Editais arquivados</TooltipContent>
-            </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9 text-muted-foreground hover:text-foreground"
-                onClick={() => { setAddByIdValue(""); setAddByIdOpen(true); }}
-              >
-                <Search className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Adicionar por ID Effect</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9 text-muted-foreground hover:text-foreground disabled:opacity-40"
-                onClick={() => kanbanLoadMore?.()}
-                disabled={!kanbanHasMore}
-              >
-                <ChevronDown className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{kanbanHasMore ? "Carregar mais" : "Sem mais registros"}</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9 text-muted-foreground hover:text-foreground"
-                onClick={handleSync}
-                disabled={syncLoading}
-              >
-                <RefreshCw className={`h-4 w-4 ${syncLoading ? "animate-spin" : ""}`} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{syncLoading ? "Sincronizando..." : "Sincronizar"}</TooltipContent>
-          </Tooltip>
+            <DropdownMenuContent align="end" className="w-56">
+              {!ehRobo && (
+                <DropdownMenuItem onClick={() => setRelatorioOpen(true)}>
+                  <BarChart3 className="mr-2 h-4 w-4" /> Relatório e concorrentes
+                </DropdownMenuItem>
+              )}
+              {!ehRobo && (
+                <DropdownMenuItem onClick={() => setArquivadosOpen(true)}>
+                  <Archive className="mr-2 h-4 w-4" /> Editais arquivados
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => { setAddByIdValue(""); setAddByIdOpen(true); }}>
+                <Search className="mr-2 h-4 w-4" /> Adicionar por ID Effecti
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleSync} disabled={syncLoading}>
+                <RefreshCw className={`mr-2 h-4 w-4 ${syncLoading ? "animate-spin" : ""}`} />
+                {syncLoading ? "Sincronizando..." : "Sincronizar"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           {(isAdmin || isLiderLicitacao) && (
-            <KanbanStatusManager modulo="licitacoes" canCreate={isAdmin} canDelete={isAdmin} />
+            <KanbanStatusManager modulo="licitacoes" canCreate={isAdmin} canDelete={isAdmin} compacto />
           )}
 
           <div className="mx-1 h-6 w-px bg-border/60" aria-hidden />
 
-          <Button size="sm" onClick={handleOpenNewEdital} className="h-9 px-3.5 gap-1.5">
+          <Button size="sm" onClick={handleOpenNewEdital} className="h-9 px-3.5 gap-1.5" aria-label="Novo Edital" title="Novo Edital">
             <Plus className="h-4 w-4" />
-            <span>Novo Edital</span>
+            <span className="hidden xl:inline">Novo Edital</span>
           </Button>
         </div>
       </div>

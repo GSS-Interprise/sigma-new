@@ -25,23 +25,41 @@ import {
  * cobra a data de envio dos documentos. Criar, remarcar e concluir ficam no histórico do card.
  */
 
-// equipe de licitação + quem já responde por algum card (a lista antiga deixava a Denise de fora)
+// Equipe de licitação + quem respondeu por card nos últimos 120 dias, sem suspensos e sem quem bloqueou o módulo
+// (RPC licitacoes_equipe_tarefas: o bloqueio só é legível pelo admin, por isso não dá para filtrar aqui).
 export function useEquipeLicitacoes() {
   return useQuery({
     queryKey: ["equipe-licitacoes-tarefas"],
     staleTime: 10 * 60 * 1000,
     queryFn: async () => {
-      const [{ data: papeis }, { data: resp }] = await Promise.all([
-        supabase.from("user_roles").select("user_id").in("role", ["licitador", "lider_licitacao", "gestor_contratos"] as any),
-        (supabase as any).from("licitacoes").select("responsavel_id").eq("board", "effecti").not("responsavel_id", "is", null)
-          .gte("updated_at", new Date(Date.now() - 120 * 864e5).toISOString()).limit(1000),
-      ]);
-      const ids = [...new Set([...(papeis ?? []).map((p: any) => p.user_id), ...(resp ?? []).map((r: any) => r.responsavel_id)])];
-      if (!ids.length) return [] as { id: string; nome_completo: string }[];
-      const { data } = await supabase.from("profiles").select("id, nome_completo").in("id", ids).order("nome_completo");
+      const { data, error } = await (supabase as any).rpc("licitacoes_equipe_tarefas");
+      if (error) throw error;
       return (data ?? []) as { id: string; nome_completo: string }[];
     },
   });
+}
+
+/** Quem pode receber a tarefa: "Eu" sempre primeiro (teste de 06/12: quem não era da equipe não conseguia se
+ *  escolher, e o padrão "eu mesmo" aparecia em branco), depois o responsável do card e a equipe. */
+function useOpcoesResponsavel(responsavelCard?: string | null) {
+  const { user } = useAuth();
+  const { data: equipe = [] } = useEquipeLicitacoes();
+  const faltam = [user?.id, responsavelCard].filter((id): id is string => !!id && !equipe.some((p) => p.id === id));
+  const { data: extras = [] } = useQuery({
+    queryKey: ["licitacoes-tarefas-extras", faltam.join(",")],
+    enabled: faltam.length > 0,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data } = await supabase.from("profiles").select("id, nome_completo").in("id", faltam);
+      return (data ?? []) as { id: string; nome_completo: string }[];
+    },
+  });
+  return useMemo(() => {
+    const todos = [...equipe, ...extras];
+    const eu = todos.find((p) => p.id === user?.id);
+    const resto = todos.filter((p) => p.id !== user?.id).sort((a, b) => (a.nome_completo || "").localeCompare(b.nome_completo || ""));
+    return eu ? [{ ...eu, nome_completo: `Eu (${eu.nome_completo?.split(" ")[0] ?? "você"})` }, ...resto] : resto;
+  }, [equipe, extras, user?.id]);
 }
 
 export function useMinhasPreferenciasLicitacoes() {
@@ -66,7 +84,7 @@ export function LicitacaoTarefasPanel({ licitacaoId, dataDisputa, responsavelCar
 }) {
   const qc = useQueryClient();
   const { user } = useAuth();
-  const { data: equipe = [] } = useEquipeLicitacoes();
+  const equipe = useOpcoesResponsavel(responsavelCard);
   const [form, setForm] = useState<Partial<LicitacaoTarefa> | null>(null);
   const [verConcluidas, setVerConcluidas] = useState(false);
   const [avisosAberto, setAvisosAberto] = useState(false);

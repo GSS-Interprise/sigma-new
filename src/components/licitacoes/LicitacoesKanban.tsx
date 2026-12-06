@@ -335,6 +335,14 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
         return { items: [], hasMore: false }; // Nenhuma licitação AGES vinculada
       }
       const prazo = await filtroPrazo(filters);
+      // "Só cards com tarefa minha aberta": responsável sou eu, ou criei sem responsável (o aviso vai para mim)
+      let minhas: string[] | null = null;
+      if (filters?.minhasTarefasDe) {
+        const eu = filters.minhasTarefasDe;
+        const { data: ts } = await (supabase as any).from('licitacao_tarefas').select('licitacao_id').is('concluida_em', null)
+          .or(`responsavel_id.eq.${eu},and(responsavel_id.is.null,created_by.eq.${eu})`).limit(2000);
+        minhas = [...new Set<string>((ts ?? []).map((t: any) => t.licitacao_id))];
+      }
       const montar = () => {
       let query = supabase
         .from('licitacoes')
@@ -368,6 +376,7 @@ export function LicitacoesKanban({ columns, onCardClick, onCardDoubleClick, filt
       if (filters?.responsavel) {
         query = query.eq('responsavel_id', filters.responsavel);
       }
+      if (minhas) query = query.in('id', minhas.length ? minhas : ['00000000-0000-0000-0000-000000000000']);
 
       if (filters?.dataInicio) {
         query = query.gte('data_disputa', filters.dataInicio.toISOString());

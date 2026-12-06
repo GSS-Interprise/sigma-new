@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useMinhasPreferenciasLicitacoes } from "./LicitacaoTarefasPanel";
@@ -13,6 +13,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { Calendar as CalendarIcon, CalendarClock, Search, X, ChevronDown, ChevronUp, Filter } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -23,16 +24,60 @@ interface FiltroLicitacoesProps {
   compact?: boolean;
 }
 
-const ETIQUETAS_DISPONIVEIS = [
-  "Saúde",
-  "Radiologia",
-  "Urgente",
-  "Prioritário",
-  "Médico",
-  "Equipamento",
-  "Análise Técnica",
-  "Documentação",
-];
+// Etiquetas do filtro = as que estão nos cards do quadro, das mais usadas para as menos (teste de 06/12: a lista era
+// fixa, "Saúde", "Radiologia"..., e não dava para filtrar "Exige RQE", "Presencial" ou "Atestado técnico", que a
+// análise da IA e a equipe põem nos cards). GSS e AGES ficam de fora: a empresa já tem filtro próprio.
+const MOSTRAR_ETIQUETAS = 18;
+function useEtiquetasEmUso() {
+  return useQuery({
+    queryKey: ["licitacoes-etiquetas-em-uso"],
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const conta = new Map<string, number>();
+      for (let de = 0; ; de += 1000) {
+        const { data, error } = await (supabase as any).from("licitacoes").select("etiquetas")
+          .eq("board", "effecti").is("arquivado_em", null).not("etiquetas", "is", null).order("id").range(de, de + 999);
+        if (error) throw error;
+        for (const r of data ?? []) for (const e of (r.etiquetas ?? []) as string[]) {
+          if (e && e !== "GSS" && e !== "AGES") conta.set(e, (conta.get(e) ?? 0) + 1);
+        }
+        if (!data || data.length < 1000) break;
+      }
+      return [...conta.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([nome, n]) => ({ nome, n }));
+    },
+  });
+}
+
+function EtiquetasFiltro({ selecionadas, alternar }: { selecionadas: string[]; alternar: (e: string) => void }) {
+  const { data: todas = [], isLoading } = useEtiquetasEmUso();
+  const [busca, setBusca] = useState("");
+  const q = busca.trim().toLowerCase();
+  const visiveis = q
+    ? todas.filter((t) => t.nome.toLowerCase().includes(q))
+    : [...todas.filter((t) => selecionadas.includes(t.nome)), ...todas.filter((t) => !selecionadas.includes(t.nome)).slice(0, MOSTRAR_ETIQUETAS)];
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Etiquetas</Label>
+        <Input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder={`Buscar entre ${todas.length}…`} className="h-7 w-44 text-xs" />
+      </div>
+      <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+        {isLoading && <span className="text-xs text-muted-foreground">Carregando etiquetas…</span>}
+        {!isLoading && !visiveis.length && <span className="text-xs text-muted-foreground">Nenhuma etiqueta com "{busca}".</span>}
+        {visiveis.map(({ nome, n }) => (
+          <Badge
+            key={nome}
+            variant={selecionadas.includes(nome) ? "default" : "outline"}
+            className="cursor-pointer text-xs py-1 px-2.5 font-normal"
+            onClick={() => alternar(nome)}
+          >
+            {nome} <span className="ml-1 opacity-60">{n}</span>
+          </Badge>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLicitacoesProps) {
   const [search, setSearch] = useState("");
@@ -46,6 +91,7 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
   // prazo (T5): período e tipo; o período com que o quadro abre é escolha de cada pessoa
   const [prazoDias, setPrazoDias] = useState(0);
   const [prazoTipo, setPrazoTipo] = useState("");
+  const [minhasTarefas, setMinhasTarefas] = useState(false);
   const { user } = useAuth();
   const qc = useQueryClient();
   const { data: pref } = useMinhasPreferenciasLicitacoes();
@@ -76,8 +122,10 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
       dataFim: dataFim ? new Date(new Date(dataFim).setHours(23, 59, 59, 999)) : undefined,
       prazoDias: prazoDias || undefined,
       prazoTipo: prazoTipo || undefined,
+      // cards com tarefa aberta minha (ou criada por mim sem responsável)
+      minhasTarefasDe: minhasTarefas && user?.id ? user.id : undefined,
     });
-  }, [search, selectedEtiquetas, responsavel, tipoLicitacao, dataInicio, dataFim, prazoDias, prazoTipo]);
+  }, [search, selectedEtiquetas, responsavel, tipoLicitacao, dataInicio, dataFim, prazoDias, prazoTipo, minhasTarefas, user?.id]);
 
   const toggleEtiqueta = (etiqueta: string) => {
     setSelectedEtiquetas(prev =>
@@ -95,19 +143,20 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
     setDataInicio(undefined);
     setDataFim(undefined);
     setPrazoTipo("");
+    setMinhasTarefas(false);
   };
 
   const outraEmpresa = tipoLicitacao !== "GSS";
-  const hasActiveFilters = search || selectedEtiquetas.length > 0 || responsavel || outraEmpresa || dataInicio || dataFim || prazoTipo;
+  const hasActiveFilters = search || selectedEtiquetas.length > 0 || responsavel || outraEmpresa || dataInicio || dataFim || prazoTipo || minhasTarefas;
   const hasAdvancedFilters = selectedEtiquetas.length > 0 || responsavel || outraEmpresa || dataInicio || dataFim;
 
-  const activeCount = selectedEtiquetas.length + (responsavel ? 1 : 0) + (dataInicio ? 1 : 0) + (dataFim ? 1 : 0) + (prazoTipo ? 1 : 0);
+  const activeCount = selectedEtiquetas.length + (responsavel ? 1 : 0) + (dataInicio ? 1 : 0) + (dataFim ? 1 : 0) + (prazoTipo ? 1 : 0) + (minhasTarefas ? 1 : 0);
 
   if (compact) {
     return (
       <Popover>
         <div className="flex items-center gap-2">
-          <div className="relative w-64">
+          <div className="relative w-32 xl:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Buscar licitação"
@@ -120,7 +169,7 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
             value={String(prazoDias)}
             onValueChange={(v) => { if (v === "fixar") { fixarPeriodo(); return; } setPrazoDias(Number(v)); }}
           >
-            <SelectTrigger className="h-9 w-[132px] gap-1 border-border/60 bg-muted/40 text-sm" title="Prazos: disputas e tarefas no período (tarefa atrasada sempre aparece)">
+            <SelectTrigger className="h-9 w-[116px] xl:w-[132px] gap-1 border-border/60 bg-muted/40 text-sm" title="Prazos: disputas e tarefas no período (tarefa atrasada sempre aparece)">
               <CalendarClock className="h-4 w-4 shrink-0 text-muted-foreground" />
               <SelectValue />
             </SelectTrigger>
@@ -153,21 +202,12 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
         </div>
         <PopoverContent align="end" className="w-[560px] p-5 bg-background z-50">
           <div className="space-y-5">
-            <div className="space-y-2">
-              <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Etiquetas</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {ETIQUETAS_DISPONIVEIS.map((etiqueta) => (
-                  <Badge
-                    key={etiqueta}
-                    variant={selectedEtiquetas.includes(etiqueta) ? "default" : "outline"}
-                    className="cursor-pointer text-xs py-1 px-2.5 font-normal"
-                    onClick={() => toggleEtiqueta(etiqueta)}
-                  >
-                    {etiqueta}
-                  </Badge>
-                ))}
-              </div>
-            </div>
+            <EtiquetasFiltro selecionadas={selectedEtiquetas} alternar={toggleEtiqueta} />
+
+            <label className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
+              Só cards com tarefa minha aberta
+              <Switch checked={minhasTarefas} onCheckedChange={setMinhasTarefas} />
+            </label>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
@@ -288,21 +328,7 @@ export function FiltroLicitacoes({ onFilterChange, compact = false }: FiltroLici
           <CollapsibleContent className="mt-6">
             <div className="space-y-6 max-w-4xl mx-auto p-6 border-2 border-border rounded-lg bg-background/50 shadow-sm">
             {/* Etiquetas */}
-            <div className="space-y-3">
-              <Label className="text-sm font-medium text-foreground">Etiquetas</Label>
-              <div className="flex flex-wrap gap-2">
-                {ETIQUETAS_DISPONIVEIS.map((etiqueta) => (
-                  <Badge
-                    key={etiqueta}
-                    variant={selectedEtiquetas.includes(etiqueta) ? "default" : "outline"}
-                    className="cursor-pointer hover:scale-105 transition-transform text-sm py-1.5 px-3"
-                    onClick={() => toggleEtiqueta(etiqueta)}
-                  >
-                    {etiqueta}
-                  </Badge>
-                ))}
-              </div>
-            </div>
+            <EtiquetasFiltro selecionadas={selectedEtiquetas} alternar={toggleEtiqueta} />
 
             {/* Responsável, Setor e Datas */}
             <div className="grid grid-cols-4 gap-6">

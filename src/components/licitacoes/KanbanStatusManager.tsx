@@ -37,9 +37,11 @@ interface KanbanStatusManagerProps {
   modulo: string;
   canCreate?: boolean;
   canDelete?: boolean;
+  /** Só o ícone abaixo de 1536 px (barra de Licitações, que não cabe em 1024 com o texto). */
+  compacto?: boolean;
 }
 
-export function KanbanStatusManager({ modulo, canCreate = true, canDelete = true }: KanbanStatusManagerProps) {
+export function KanbanStatusManager({ modulo, canCreate = true, canDelete = true, compacto = false }: KanbanStatusManagerProps) {
   const [open, setOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -204,9 +206,12 @@ export function KanbanStatusManager({ modulo, canCreate = true, canDelete = true
         size="sm"
         onClick={() => setOpen(true)}
         className="gap-2"
+        title="Gerenciar Status"
+        aria-label="Gerenciar Status"
       >
         <Settings className="h-4 w-4" />
-        Gerenciar Status
+        {/* compacto: em 1024 o texto empurrava "Novo Edital" para fora da barra de Licitações (06/12) */}
+        <span className={compacto ? "hidden 2xl:inline" : undefined}>Gerenciar Status</span>
       </Button>
 
       <Dialog open={open} onOpenChange={setOpen}>
