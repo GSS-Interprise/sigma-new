@@ -38,6 +38,7 @@ interface LicitacoesKanbanProps {
     dataInicio?: Date;
     dataFim?: Date;
     tipoLicitacao?: string;
+    minhasTarefasDe?: string;
   };
   onHasMoreChange?: (hasMore: boolean, loadMore: () => void) => void;
   // De qual board este kanban mostra cards. Default 'effecti' de proposito: o
