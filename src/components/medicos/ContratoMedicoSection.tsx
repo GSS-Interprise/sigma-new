@@ -1,7 +1,7 @@
 // Contrato do médico na aba "Na GSS" (Projeto Ramone 5, 05/12/2026). Pergunta: "qual é o contrato dele?".
 // Lê medico_documentos do tipo contrato_aditivo (os 140 que já estavam no Sigma, antes só na aba OLD para admin).
 // Os contratos do Drive da GSS entram aqui quando o acesso for liberado (subtarefa "Importar os contratos do Drive").
-// Anexar: mesmo bucket e mesmas regras da Documentação (admin, gestor de captação e de contratos).
+// Ver: todos menos gestor de radiologia (07/12/2026, pode_ver_contrato_medico). Anexar: admin, gestor de captação e de contratos.
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
@@ -26,7 +26,17 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
 
+  // Gestor de radiologia não vê contrato de médico (pedido da Ramone, 07/12/2026). O banco também barra (RLS restritiva em
+  // medico_documentos e no bucket); aqui é para a seção sumir em vez de dizer "nenhum contrato".
+  const podeVer = useQuery({
+    queryKey: ["pode-ver-contrato-medico", user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => (await db.rpc("pode_ver_contrato_medico", { p_user: user!.id })).data === true,
+    staleTime: 10 * 60_000,
+  });
+
   const q = useQuery({
+    enabled: podeVer.data === true,
     queryKey: ["medico-contratos", medicoId],
     queryFn: async () => {
       const { data, error } = await supabase.from("medico_documentos")
@@ -68,6 +78,8 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
     if (error || !data) { toast.error("Não deu para abrir o arquivo."); return; }
     window.open(data.signedUrl, "_blank", "noopener");
   }
+
+  if (podeVer.data !== true) return null;
 
   return (
     <section className="space-y-2">
