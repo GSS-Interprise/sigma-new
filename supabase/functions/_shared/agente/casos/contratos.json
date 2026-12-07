@@ -29,6 +29,27 @@
       }
     },
     {
+      "nome": "lista_ativos",
+      "pergunta": "Me passa a lista de todos os contratos ativos por data de vencimento",
+      "ferramenta": "contratos_lista",
+      "argumentos": {},
+      "paridade": {
+        "contratos": "select count(*) from contratos where status_contrato = 'Ativo'"
+      }
+    },
+    {
+      "nome": "lista_todos",
+      "pergunta": "Lista de todos os contratos, inclusive inativos",
+      "ferramenta": "contratos_lista",
+      "argumentos": {
+        "status": "todos",
+        "ordem": "numero"
+      },
+      "paridade": {
+        "contratos": "select count(*) from contratos"
+      }
+    },
+    {
       "nome": "itens_ultrassom",
       "pergunta": "Quais contratos têm ultrassonografia e por quanto?",
       "ferramenta": "contratos_itens",

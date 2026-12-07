@@ -12,6 +12,9 @@ import { diaBR, hojeBR, semAcento, somaDias } from "../tempo.ts";
 
 const FONTE = "Sigma (Contratos)";
 const MAX_LISTA = 25;
+// Listas de contratos (não de itens) vão inteiras: a GSS tem ~110 contratos e a Ramone pediu "a lista de todos"
+// (07/12); o corte em 25 escondia 38 contratos dos vencimentos. Itens e trechos seguem em MAX_LISTA.
+const MAX_CONTRATOS = 200;
 
 export type Base = {
   id: string; codigo_interno: number | null; codigo_contrato: string | null; cliente: string; uf: string | null;
@@ -99,9 +102,9 @@ async function vencimentos(ctx: Ctx, a: Record<string, unknown>): Promise<Result
   const fonte = await frescor(ctx);
   const periodo = `nos próximos ${dias} dias`;
   const blocos: string[] = [];
-  if (aVencer.length) blocos.push(`\n### Vencem ${periodo}\n${aVencer.slice(0, MAX_LISTA).map(linhaContrato).join("\n")}`);
-  if (vencidos.length) blocos.push(`\n### Já vencidos (ativos sem aditivo ou renovação depois do término)\n${vencidos.slice(0, MAX_LISTA).map(linhaContrato).join("\n")}`);
-  const cortou = aVencer.length > MAX_LISTA || vencidos.length > MAX_LISTA;
+  if (aVencer.length) blocos.push(`\n### Vencem ${periodo}\n${aVencer.slice(0, MAX_CONTRATOS).map(linhaContrato).join("\n")}`);
+  if (vencidos.length) blocos.push(`\n### Já vencidos (ativos sem aditivo ou renovação depois do término)\n${vencidos.slice(0, MAX_CONTRATOS).map(linhaContrato).join("\n")}`);
+  const cortou = aVencer.length > MAX_CONTRATOS || vencidos.length > MAX_CONTRATOS;
   return {
     resumo: aVencer.length || vencidos.length
       ? `**${aVencer.length} contratos ativos vencem ${periodo}** e ${vencidos.length} já passaram do término sem aditivo registrado.`
@@ -109,8 +112,46 @@ async function vencimentos(ctx: Ctx, a: Record<string, unknown>): Promise<Result
     corpo: blocos.join("\n") || undefined,
     dados: { hoje, dias, a_vencer: aVencer.map((c) => [c.id, c.fim_efetivo]), vencidos: vencidos.map((c) => [c.id, c.fim_efetivo]) },
     totais: { a_vencer: aVencer.length, vencidos: vencidos.length },
-    cortado: cortou ? { mostrados: MAX_LISTA, dica: "a tela de Contratos tem a lista completa (cartões A vencer e Vencidos)" } : undefined,
+    cortado: cortou ? { mostrados: MAX_CONTRATOS, dica: "a tela de Contratos tem a lista completa (cartões A vencer e Vencidos)" } : undefined,
     fonte,
+  };
+}
+
+const STATUS_LISTA: Record<string, (c: Base) => boolean> = {
+  ativos: (c) => c.status_contrato === "Ativo",
+  inativos: (c) => c.status_contrato === "Inativo" || c.status_contrato === "Encerrado",
+  todos: () => true,
+};
+
+/** Ordem por término (sem data vai para o fim) ou por número interno; desempate pelo id para o hash não mudar. */
+export function ordenarContratos(cs: Base[], ordem: "termino" | "numero"): Base[] {
+  const chave = (c: Base) => ordem === "numero"
+    ? String(c.codigo_interno ?? 999999).padStart(6, "0")
+    : c.fim_efetivo ?? "9999-12-31";
+  return [...cs].sort((x, y) => (chave(x) < chave(y) ? -1 : chave(x) > chave(y) ? 1 : x.id < y.id ? -1 : 1));
+}
+
+async function lista(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const status = String(a.status ?? "ativos");
+  const filtro = STATUS_LISTA[status];
+  if (!filtro) throw new ErroFerramenta("status deve ser ativos, inativos ou todos");
+  const ordem = String(a.ordem ?? "termino");
+  if (ordem !== "termino" && ordem !== "numero") throw new ErroFerramenta("ordem deve ser termino ou numero");
+  const cs = ordenarContratos((await base(ctx)).filter(filtro), ordem);
+  const hoje = hojeBR(ctx.agora);
+  const marca = (c: Base) => {
+    const s = situacao(c, hoje);
+    const extra = status === "ativos" ? "" : ` · ${c.status_contrato}`;
+    return linhaContrato(c) + extra + (s === "vencido" ? " · **vencido**" : "");
+  };
+  const nome = { ativos: "contratos ativos", inativos: "contratos inativos/encerrados", todos: "contratos" }[status as "ativos"];
+  return {
+    resumo: `**${cs.length} ${nome}**, ordenados por ${ordem === "numero" ? "número interno" : "data de término (mais próxima primeiro)"}.`,
+    corpo: cs.length ? "\n" + cs.slice(0, MAX_CONTRATOS).map(marca).join("\n") : undefined,
+    dados: { hoje, status, ordem, contratos: cs.map((c) => [c.id, c.fim_efetivo]) },
+    totais: { contratos: cs.length },
+    cortado: cs.length > MAX_CONTRATOS ? { mostrados: MAX_CONTRATOS, dica: "filtre por status (ativos ou inativos)" } : undefined,
+    fonte: await frescor(ctx),
   };
 }
 
@@ -384,6 +425,7 @@ export const contratos: Dominio = {
     rotas: [
       { pergunta: "Como estão os contratos / quantos ativos, vencidos, com pendência", ferramenta: "contratos_panorama" },
       { pergunta: "Quais contratos vencem nos próximos dias / quais estão vencidos", ferramenta: "contratos_vencimentos", observacao: "dias: padrão 30" },
+      { pergunta: "Lista de todos os contratos / todos os ativos por data de término / por número", ferramenta: "contratos_lista", observacao: "status: ativos (padrão), inativos ou todos; ordem: termino (padrão) ou numero" },
       { pergunta: "Como está o contrato de X / quais os itens e valores do contrato nº N", ferramenta: "contratos_contrato" },
       { pergunta: "Quanto cobramos de X / quais contratos têm o serviço Y", ferramenta: "contratos_itens" },
       { pergunta: "O que o contrato diz sobre X / de quem é o valor de Y / qual a regra de multa, rescisão, pagamento, particular", ferramenta: "contratos_clausulas", observacao: "pergunta = o assunto em poucas palavras; contrato = cliente ou número, se a pessoa citou" },
@@ -417,6 +459,16 @@ export const contratos: Dominio = {
       descricao: "Contratos ativos que vencem nos próximos N dias (término considerando aditivos) e os que já passaram do término. Padrão: 30 dias.",
       inputSchema: { type: "object", properties: { dias: { type: "integer", description: "1 a 365 (padrão 30)" } } },
       executar: vencimentos,
+    },
+    {
+      nome: "contratos_lista",
+      titulo: "Lista de contratos",
+      descricao: "Lista completa dos contratos (sem corte), com número, cliente, término (considerando aditivos), especialidade, UF e valor estimado. Padrão: só os ativos, do término mais próximo ao mais distante.",
+      inputSchema: { type: "object", properties: {
+        status: { type: "string", enum: ["ativos", "inativos", "todos"], description: "Padrão: ativos" },
+        ordem: { type: "string", enum: ["termino", "numero"], description: "termino (padrão) ou numero interno" },
+      } },
+      executar: lista,
     },
     {
       nome: "contratos_contrato",

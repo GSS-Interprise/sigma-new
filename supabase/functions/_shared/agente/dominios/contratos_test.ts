@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { acharContratos, acharItens, contratos, expandirConsulta, janelaDoTrecho, linhaContrato, pendente, reais, situacao } from "./contratos.ts";
+import { acharContratos, acharItens, contratos, ordenarContratos, expandirConsulta, janelaDoTrecho, linhaContrato, pendente, reais, situacao } from "./contratos.ts";
 import { validarRegistro } from "../registro.ts";
 
 const hoje = "2026-11-22";
@@ -75,4 +75,13 @@ Deno.test("janela do trecho: mostra a cláusula que casa com a consulta, mesmo d
   assertEquals(j.includes("estão expressamente proibidos de realizar qualquer cobrança adicional"), true);
   assertEquals(j.startsWith("…"), true);
   assertEquals(janelaDoTrecho("curto", "qualquer"), "curto");
+});
+
+Deno.test("lista: ordena por término (sem data no fim) ou por número, desempate pelo id", () => {
+  const b = (id: string, codigo_interno: number | null, fim_efetivo: string | null) =>
+    ({ id, codigo_interno, codigo_contrato: null, cliente: "X", uf: null, status_contrato: "Ativo", assinado: null, objeto: null,
+      especialidade: null, valor_estimado: null, data_inicio: null, fim_efetivo, tem_anexo: false, itens: 0, aditivos: 0 });
+  const cs = [b("c", 3, null), b("b", 1, "2027-01-01"), b("a", 2, "2027-01-01"), b("d", null, "2026-12-09")];
+  assertEquals(ordenarContratos(cs, "termino").map((x) => x.id), ["d", "a", "b", "c"]);
+  assertEquals(ordenarContratos(cs, "numero").map((x) => x.id), ["b", "a", "c", "d"]);
 });
