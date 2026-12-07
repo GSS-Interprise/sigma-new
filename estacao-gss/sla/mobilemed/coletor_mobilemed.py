@@ -98,10 +98,19 @@ def recarregar(aba):
     time.sleep(15)
 
 
-# Segundos ate o token vencer (negativo = vencido; None = sem sessao OIDC, ou seja, deslogado).
-EXPR_TOKEN = """(() => { const k = Object.keys(localStorage).find(x => x.startsWith("oidc.user"));
-  if (!k) return null; const u = JSON.parse(localStorage.getItem(k) || "{}");
-  return u.access_token ? u.expires_at - Math.floor(Date.now() / 1000) : null; })()"""
+# Token da sessao, nos dois formatos que o Mobilemed ja usou:
+# - ate 30/11/2026: OIDC em localStorage "oidc.user..." (access_token + expires_at), enviado como "Authorization: Bearer";
+# - desde 30/11/2026 (login novo): JWT em localStorage "accessToken", SEM exp, enviado no header "token". Brenda logava
+#   de novo e o coletor seguia "sessao_expirada" porque so procurava a chave OIDC (07/12).
+# Sem exp nao da para prever o vencimento: sessao caida aparece como 401/403 da API (tratado em main).
+JS_TOKEN = """const _tk = (() => { const n = localStorage.getItem("accessToken");
+    if (n) { let p = {}; try { p = JSON.parse(atob(n.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); } catch (e) {}
+      return {novo: true, tok: n, resto: p.exp ? p.exp - Math.floor(Date.now() / 1000) : 99999, uid: p.userId}; }
+    const k = Object.keys(localStorage).find(x => x.startsWith("oidc.user"));
+    if (!k) return null; const u = JSON.parse(localStorage.getItem(k) || "{}");
+    return u.access_token ? {novo: false, tok: u.access_token, resto: u.expires_at - Math.floor(Date.now() / 1000)} : null; })();"""
+# Segundos ate o token vencer (negativo = vencido; None = sem sessao, ou seja, deslogado).
+EXPR_TOKEN = "(() => { " + JS_TOKEN + " return _tk ? _tk.resto : null; })()"
 
 
 def ler_pagina(aba, pagina):
@@ -134,16 +143,19 @@ def ler_pagina(aba, pagina):
     corpo = {"exames": {"filtro": filtro, "paginacao": {"pagina": pagina, "total_registros": MAX}},
              "filtroContagem": contagem}
     # O e-mail do filtro vem da pesquisa salva na propria aba (e o da pessoa logada), para nao fixar no codigo.
+    # Login novo (30/11): o id do usuario vem no proprio token; o fixo (64788) so vale para o formato antigo.
     expr = """new Promise(ok => { setTimeout(() => ok(JSON.stringify({s: 0, t: "timeout"})), 30000);
-      const k = Object.keys(localStorage).find(x => x.startsWith("oidc.user"));
-      const u = JSON.parse(localStorage.getItem(k) || "{}");
+      %s
       const corpo = %s;
+      if (!_tk) return ok(JSON.stringify({s: 401, t: "sem_token"}));
+      if (_tk.uid) corpo.filtroContagem.usuario_id = _tk.uid;
       try { corpo.exames.filtro.email_usuario = JSON.parse(sessionStorage.getItem("pesquisa") || "{}").email_usuario || ""; } catch (e) {}
+      const auth = _tk.novo ? {"token": _tk.tok} : {"Authorization": "Bearer " + _tk.tok};
       fetch("https://gateway-sa.mobilemed.com.br/portal-api/exame/lista", {method: "POST",
-        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + u.access_token}, body: JSON.stringify(corpo)})
+        headers: Object.assign({"Content-Type": "application/json"}, auth), body: JSON.stringify(corpo)})
         .then(x => x.text().then(t => ok(JSON.stringify({s: x.status, t: t}))))
         .catch(e => ok(JSON.stringify({s: 0, t: String(e)})));
-    })""" % json.dumps(corpo)
+    })""" % (JS_TOKEN, json.dumps(corpo))
     return json.loads(avaliar(aba, expr) or '{"s":0,"t":"sem_resposta"}')
 
 
@@ -170,7 +182,9 @@ def main():
         resp = ler_pagina(aba, pagina)
         if resp.get("s") != 200 or not str(resp.get("t", "")).lstrip().startswith("{"):
             log(f"api status {resp.get('s')}")
-            return enviar({**base, "status": "sem_grade", "detalhe": {"motivo": "api", "http": resp.get("s")}})
+            # Login novo nao traz vencimento no token: sessao caida so aparece aqui, como 401/403.
+            motivo = "sessao_expirada" if resp.get("s") in (401, 403) else "api"
+            return enviar({**base, "status": "sem_grade", "detalhe": {"motivo": motivo, "http": resp.get("s")}})
         j = json.loads(resp["t"])
         regs += j.get("lista") or []
         pag = j.get("paginacao") or {}
@@ -197,8 +211,10 @@ def main():
             continue
         cidade = (e.get("nome_fantasia") or (e.get("empresa") or {}).get("nome_fantasia") or "").strip().upper()
         urgente = e.get("prioridade_id") != PRIORIDADE_ROTINA
-        if cidade in PRAZOS_H:
-            vence = (quando + timedelta(hours=PRAZOS_H[cidade][0 if urgente else 1])).isoformat()
+        # Casa por trecho: Vila Velha chega como "ANTONIO BEZERRA, VILA VELHA - ES" (07/12).
+        chave = cidade if cidade in PRAZOS_H else next((k for k in PRAZOS_H if k in cidade), None)
+        if chave:
+            vence = (quando + timedelta(hours=PRAZOS_H[chave][0 if urgente else 1])).isoformat()
         else:
             vence = iso(e["sla_expiration_date"]).isoformat() if e.get("sla_expiration_date") else None
         cidades[cidade or "?"] = cidades.get(cidade or "?", 0) + 1
