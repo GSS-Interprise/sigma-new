@@ -49,7 +49,7 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
 
 const RESULTADO: Record<string, string> = {
   interessado: "Interessado", indicacao: "Indicou um colega", objecao: "Tem uma objeção", sem_interesse: "Sem interesse",
-  fora_do_perfil: "Fora do perfil", contato_errado: "Número errado", filtro_secretaria: "Secretária", desconfianca: "Desconfiou",
+  fora_do_perfil: "Fora do perfil", contato_errado: "Número errado", filtro_secretaria: "Resposta automática", desconfianca: "Desconfiou",
 };
 
 // assumido_por também carrega situações que não são pessoa (ver conversas_painel_base_bruto)
