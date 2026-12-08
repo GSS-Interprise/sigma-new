@@ -264,6 +264,47 @@ def texto_do_pdf(pdf_b64):
     return texto[:LIMITE_TEXTO_CV]
 
 
+# OCR (Raul, 08/12/2026): 4 das 152 análises refeitas eram PDF escaneado e caíam no OpenRouter, que deu A a duas
+# delas. pdftoppm + tesseract (apt: poppler-utils, tesseract-ocr, tesseract-ocr-por) leem a imagem aqui e o Claude
+# recebe o texto. Só as primeiras páginas: currículo cabe em 5, e cada página leva ~3-6 s nos 2 núcleos da VPS.
+PAGINAS_OCR = 5
+
+
+def texto_por_ocr(dados):
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory() as pasta:
+        pdf = os.path.join(pasta, "cv.pdf")
+        with open(pdf, "wb") as f:
+            f.write(dados)
+        try:
+            subprocess.run(["pdftoppm", "-r", "200", "-gray", "-l", str(PAGINAS_OCR), "-png", pdf,
+                            os.path.join(pasta, "pg")], check=True, capture_output=True, timeout=60)
+        except (subprocess.SubprocessError, OSError) as e:
+            raise RuntimeError(f"pdf-ilegivel: {type(e).__name__}") from e
+        paginas = []
+        for nome in sorted(n for n in os.listdir(pasta) if n.startswith("pg") and n.endswith(".png")):
+            r = subprocess.run(["tesseract", os.path.join(pasta, nome), "stdout", "-l", "por+eng"],
+                               capture_output=True, text=True, timeout=60)
+            paginas.append(r.stdout or "")
+    texto = re.sub(r"[ \t]+", " ", "\n".join(paginas)).strip()
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    if len(texto) < 200:
+        raise RuntimeError("pdf-sem-texto")
+    return texto[:LIMITE_TEXTO_CV]
+
+
+def texto_do_pdf_ou_ocr(dados):
+    """Texto do PDF; se for imagem (escaneado), OCR. Devolve (texto, veio_do_ocr)."""
+    import base64
+    try:
+        return texto_do_pdf(base64.b64encode(dados).decode()), False
+    except RuntimeError as e:
+        if str(e) != "pdf-sem-texto":
+            raise
+    return texto_por_ocr(dados), True
+
+
 def texto_do_docx(dados):
     """Word (.docx) é um zip com word/document.xml: o texto sai dos <w:t>, um parágrafo por <w:p>. Só biblioteca padrão."""
     import io
@@ -309,19 +350,22 @@ def talentos(payload):
     instrucoes = str((payload or {}).get("instrucoes") or "").strip()
     pedido = str((payload or {}).get("pedido") or "").strip()
     texto_cv = None
+    ocr = False
     if (payload or {}).get("arquivo_url"):
         # 08/12: link em vez de base64; um PDF de 5 MB estourava a memória da edge. Word (.docx) também entra aqui.
-        import base64
         dados = baixar_arquivo(str(payload["arquivo_url"]))
         if str(payload.get("arquivo_tipo") or "pdf") == "docx":
             texto_cv = texto_do_docx(dados)
         else:
-            texto_cv = texto_do_pdf(base64.b64encode(dados).decode())
+            texto_cv, ocr = texto_do_pdf_ou_ocr(dados)
     elif (payload or {}).get("pdf_b64"):
-        texto_cv = texto_do_pdf(str(payload["pdf_b64"]))
+        import base64
+        texto_cv, ocr = texto_do_pdf_ou_ocr(base64.b64decode(str(payload["pdf_b64"])))
     if texto_cv is not None:
         marcador = "{{CURRICULO}}"
-        bloco = f"=== CURRÍCULO (texto extraído do PDF) ===\n{texto_cv}\n=== FIM DO CURRÍCULO ==="
+        # Avisa o Claude que veio de OCR: erro de leitura em nome ou data não é sinal contra o candidato.
+        origem = "lido por OCR de PDF escaneado; pode ter erros de leitura" if ocr else "texto extraído do arquivo"
+        bloco = f"=== CURRÍCULO ({origem}) ===\n{texto_cv}\n=== FIM DO CURRÍCULO ==="
         pedido = pedido.replace(marcador, bloco) if marcador in pedido else f"{pedido}\n\n{bloco}"
     resultado = {"json": _perguntar_json(instrucoes, pedido, 110, MODELO_SUGESTAO)}
     if texto_cv:

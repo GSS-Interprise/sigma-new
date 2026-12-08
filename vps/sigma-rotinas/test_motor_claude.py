@@ -125,6 +125,35 @@ class TestMotorClaude(unittest.TestCase):
         finally:
             m._perguntar_json = orig
 
+    def test_pdf_escaneado_cai_no_ocr_e_avisa_o_claude(self):
+        pedidos = []
+        orig = m.texto_do_pdf, m.texto_por_ocr, m._perguntar_json
+
+        def sem_texto(_b64):
+            raise RuntimeError("pdf-sem-texto")
+        m.texto_do_pdf = sem_texto
+        m.texto_por_ocr = lambda dados: "Tecnica em enfermagem, hospital regional."
+        m._perguntar_json = lambda instr, pedido, tempo, modelo=m.MODELO: pedidos.append(pedido) or {"score": 60}
+        try:
+            r = m.talentos({"instrucoes": "a", "pedido": "{{CURRICULO}}", "pdf_b64": "AAAA"})
+        finally:
+            m.texto_do_pdf, m.texto_por_ocr, m._perguntar_json = orig
+        self.assertEqual(r["texto_extraido"], "Tecnica em enfermagem, hospital regional.")
+        self.assertIn("OCR", pedidos[0])
+
+    def test_pdf_corrompido_nao_tenta_ocr(self):
+        orig = m.texto_do_pdf, m.texto_por_ocr
+
+        def corrompido(_b64):
+            raise RuntimeError("pdf-ilegivel: PdfReadError")
+        m.texto_do_pdf = corrompido
+        m.texto_por_ocr = lambda dados: self.fail("não devia tentar OCR")
+        try:
+            with self.assertRaisesRegex(RuntimeError, "pdf-ilegivel"):
+                m.texto_do_pdf_ou_ocr(b"x")
+        finally:
+            m.texto_do_pdf, m.texto_por_ocr = orig
+
     def test_docx_vira_texto_por_paragrafo(self):
         import io as _io
         import zipfile

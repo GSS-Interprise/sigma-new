@@ -97,8 +97,9 @@ e refazer as 153 análises antigas na hora (não na madrugada).
   (secret `SIGMA_TALENTOS_CHAVE` do Talentos; no Sigma só o sha256, em `talentos_acesso`) e só as funções
   `talentos_claude_pedir/ler/desistir` (migração `20261208150000`). `ler` apaga o resultado ao entregar.
 - **PDF:** o worker extrai o texto com `pypdf` (instalado no venv de `/opt/sigma-rotinas`) e põe no lugar de
-  `{{CURRICULO}}`; devolve `texto_extraido` à parte. PDF escaneado (sem texto) = erro `pdf-sem-texto` e o Talentos
-  cai no OpenRouter, que lê a imagem.
+  `{{CURRICULO}}`; devolve `texto_extraido` à parte. PDF escaneado (sem texto) passa por OCR (`pdftoppm` +
+  `tesseract` por+eng, 5 primeiras páginas, ~20-30 s; apt `poppler-utils tesseract-ocr tesseract-ocr-por`) e o pedido
+  avisa o Claude que o texto veio de OCR. Só se nem o OCR achar texto sai `pdf-sem-texto` e o Talentos cai no OpenRouter.
 - **Arquivo por link (desde a tarde de 08/12):** a análise de currículo manda `arquivo_url` (URL assinada do Storage
   do Talentos, 10 min) + `arquivo_tipo` (`pdf` ou `docx`) em vez do base64: PDF de 5 MB em base64 estourava a memória
   da edge (`WORKER_RESOURCE_LIMIT`). O worker baixa (até 25 MB, só de `https://<ref>.supabase.co/storage/v1/object/sign/`)
