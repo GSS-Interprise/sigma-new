@@ -287,6 +287,7 @@ export default function Conversas() {
           </aside>
           {conversa ? (
             <JanelaConversa key={conversa.id} conversa={conversa} numero={numeroPorInstancia.get(conversa.instance_id)} userId={user?.id || null}
+              onAbrirConversa={setConversaId}
               sugestaoInicial={conversa.id === params.get("conversa") ? params.get("sugestao") : null} />
           ) : (
             <div className="flex min-h-0 flex-col items-center justify-center gap-2 bg-[#f0f2f5] p-6 text-center text-muted-foreground dark:bg-[#0b141a]">
@@ -556,7 +557,7 @@ function LinhaConversa({ conversa, ativa, numero, mostrarNumero, outros, onClick
   );
 }
 
-function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { conversa: ConversaItem; numero?: NumeroConversa; userId: string | null; sugestaoInicial?: string | null }) {
+function JanelaConversa({ conversa, numero, userId, sugestaoInicial, onAbrirConversa }: { conversa: ConversaItem; numero?: NumeroConversa; userId: string | null; sugestaoInicial?: string | null; onAbrirConversa?: (id: string) => void }) {
   const qc = useQueryClient();
   const msgs = useMensagens(conversa.id);
   const mensagens = useMemo(() => (msgs.data?.pages || []).flat().slice().reverse(), [msgs.data]);
@@ -612,6 +613,16 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
   const ultimaDoMedico = [...mensagens].reverse().find((m) => !m.from_me && (!m.conversation_id || m.conversation_id === conversa.id))?.sent_at;
   // Conversa unificada: quantos números da GSS aparecem na linha do tempo deste médico.
   const qtdNumeros = new Set(mensagens.map((m) => m.numero_nome || m.numero || "")).size;
+  // Médico que respondeu à Zenvia e escreveu nas últimas 24 h para o número de alguém da equipe (Raul, 08/12, Dr. Fernando:
+  // respondeu ao disparo e falava com o Danilo na mesma hora). A resposta deve sair pelo número de quem já conversa com ele.
+  // Cada número recebe só a mensagem mandada para ele (não há webhook duplicado): abrir a outra conversa é o caminho.
+  const outroNumeroAtivo = useMemo(() => {
+    if (!ehZenvia) return null;
+    const limite = Date.now() - 24 * 3600 * 1000;
+    const m = [...mensagens].reverse().find((x) => !x.from_me && !!x.conversation_id && x.conversation_id !== conversa.id
+      && x.numero_nome !== "Zenvia" && new Date(x.sent_at).getTime() > limite);
+    return m ? { id: m.conversation_id as string, nome: m.numero_nome || m.numero || "outro número" } : null;
+  }, [mensagens, ehZenvia, conversa.id]);
   const janelaAberta = (conversa.service_window_expires_at && new Date(conversa.service_window_expires_at).getTime() > Date.now())
     || (!!ultimaDoMedico && Date.now() - new Date(ultimaDoMedico).getTime() < 24 * 3600 * 1000);
   const minha = conversa.assigned_user_id === userId;
@@ -910,6 +921,14 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial }: { convers
       </div>
 
       <footer className="border-t bg-[#f0f2f5] px-4 py-3 dark:bg-[#202c33]">
+        {outroNumeroAtivo && onAbrirConversa && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm dark:border-sky-900 dark:bg-sky-950/40">
+            <span className="min-w-0">Ele também está conversando com <span className="font-medium">{outroNumeroAtivo.nome}</span>. Responda por esse número.</span>
+            <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => onAbrirConversa(outroNumeroAtivo.id)}>
+              Responder por {outroNumeroAtivo.nome}
+            </Button>
+          </div>
+        )}
         {janelaAberta || (retomada && modeloRetomada) ? (
           <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); enviarCaixa(); }}>
             <BotaoSugerir liberado={sugestaoLiberada} carregando={sugerir.isPending} onClick={() => sugerir.mutate()} rotulo="Sugerir resposta" compacto />
