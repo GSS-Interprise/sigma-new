@@ -22,6 +22,73 @@ async function frescor(ctx: Ctx): Promise<Fonte> {
   return { nome: FONTE, atualizado_em: data?.concluido_em ?? null };
 }
 
+// ---- leitura na hora da pergunta (08/12/2026) --------------------------------------------------------------------
+// O cron lê os 111 hospitais (~10 min) e o Claude respondia com a leitura de até 6 h antes: a Ramone perguntou às
+// 16:19 de 07/12 e recebeu a leitura das 12:10, com furos que já tinham sido preenchidos. Pergunta sobre hospital
+// específico pede ao robô da VPS só aqueles hospitais (rotina_pedidos; ~7 s + até 10 s de fila) e espera.
+// Pergunta sobre todos os hospitais continua com a leitura geral (cron a cada 2 h no horário comercial).
+const FRESCO_MS = 15 * 60_000;
+const ESPERA_MS = 30_000;
+const MAX_LOCAIS_NA_HORA = 5;
+const MAX_DIAS_ROBO = 62; // teto do drescala.sincronizar
+
+type Sinc = { local_ids: number[] | null; periodo_inicio: string; periodo_fim: string; concluido_em: string };
+
+/** Última leitura ok que cobre esses hospitais (leitura geral ou só deles) e, se dado, o período inteiro. */
+async function frescorDe(ctx: Ctx, ids: number[], ini?: string, fim?: string): Promise<Fonte> {
+  const { data } = await ctx.svc.from("drescala_sincronizacoes").select("local_ids,periodo_inicio,periodo_fim,concluido_em")
+    .eq("status", "ok").order("concluido_em", { ascending: false }).order("id").limit(40);
+  const ok = ((data || []) as Sinc[]).find((s) =>
+    (!s.local_ids || ids.every((id) => s.local_ids!.includes(id))) &&
+    (!ini || !fim || (s.periodo_inicio <= ini && s.periodo_fim >= fim)));
+  return { nome: FONTE, atualizado_em: ok?.concluido_em ?? null };
+}
+
+/**
+ * Garante leitura de no máximo 15 min para os hospitais perguntados. Fora do caso (bateria, todos os hospitais,
+ * período só no passado) devolve a fonte de sempre. Se o robô não terminar em 30 s (ex.: leitura geral rodando),
+ * responde com a última leitura: o rodapé mostra a hora dela.
+ */
+async function lerNaHora(ctx: Ctx, ids: number[] | null, ini: string, fim: string): Promise<Fonte> {
+  const hoje = hojeBR(ctx.agora);
+  // A bateria compara 3 chamadas iguais; pedir leitura no meio mudaria o dado entre elas.
+  if (ctx.bateria || !ids || !ids.length || ids.length > MAX_LOCAIS_NA_HORA || fim < somaDias(hoje, -1)) {
+    return ids && ids.length <= MAX_LOCAIS_NA_HORA ? await frescorDe(ctx, ids, ini, fim) : await frescor(ctx);
+  }
+  const iniR = ini < somaDias(hoje, -1) ? somaDias(hoje, -1) : ini;
+  let fimR = fim;
+  if (diasEntre(iniR, fimR).length > MAX_DIAS_ROBO) fimR = somaDias(iniR, MAX_DIAS_ROBO - 1);
+  const antes = await frescorDe(ctx, ids, iniR, fimR);
+  if (antes.atualizado_em && ctx.agora.getTime() - new Date(antes.atualizado_em).getTime() < FRESCO_MS) return antes;
+
+  // Pedido igual já na fila (outro sócio perguntou o mesmo agora): espera esse em vez de pedir de novo.
+  const { data: fila } = await ctx.svc.from("rotina_pedidos").select("id,payload").eq("tipo", "drescala_escalas")
+    .in("status", ["pendente", "executando"]).order("criado_em").order("id").limit(10);
+  const igual = (fila || []).find((p: { payload: Record<string, unknown> }) => {
+    const l = (p.payload?.local_ids as number[] | undefined) ?? null;
+    return l && ids.every((id) => l.includes(id)) && String(p.payload?.inicio ?? "") <= iniR;
+  });
+  let pedidoId: string | undefined = igual?.id;
+  if (!pedidoId) {
+    const { data: novo } = await ctx.svc.from("rotina_pedidos").insert({
+      tipo: "drescala_escalas",
+      payload: { inicio: iniR, dias: diasEntre(iniR, fimR).length, local_ids: [...ids].sort((a, b) => a - b) },
+      pedido_por: ctx.userId,
+    }).select("id").single();
+    pedidoId = novo?.id;
+  }
+  if (!pedidoId) return antes;
+  const limite = Date.now() + ESPERA_MS;
+  while (Date.now() < limite) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const { data: p } = await ctx.svc.from("rotina_pedidos").select("status").eq("id", pedidoId).maybeSingle();
+    if (p?.status === "feito" || p?.status === "erro") break;
+  }
+  const depois = await frescorDe(ctx, ids, iniR, fimR);
+  // Período que nenhuma leitura cobriu inteiro (robô fora): fica a hora da última leitura geral, não "nunca".
+  return depois.atualizado_em ? depois : await frescor(ctx);
+}
+
 async function locais(ctx: Ctx): Promise<Local[]> {
   const { data, error } = await ctx.svc.from("drescala_locais").select("id,nome,cidade")
     .not("nome", "ilike", "%local teste%").order("nome");
@@ -95,10 +162,10 @@ async function escalasDoHospital(ctx: Ctx, a: Record<string, unknown>): Promise<
   const ini = lerData(a.data_inicio, undefined, hoje);
   const fim = lerData(a.data_fim, ini, hoje);
   if (!periodoValido(ini, fim, 31)) throw new ErroFerramenta("período inválido (data_fim antes do início ou mais de 31 dias)");
-  const fonte = await frescor(ctx);
   const h = await resolverHospital(ctx, a.hospital);
   if (!h.ids) throw new ErroFerramenta("informe o hospital");
-  if (h.aviso) return aviso(h.aviso, fonte);
+  if (h.aviso) return aviso(h.aviso, await frescor(ctx));
+  const fonte = await lerNaHora(ctx, h.ids, ini, fim);
   const { data, error } = await ctx.svc.from("drescala_escala_v").select(COLS).in("local_id", h.ids)
     .gte("data", ini).lte("data", fim).order("data").order("hospital").order("inicio").order("setor").order("id").limit(LIMITE_LINHAS);
   if (error) throw error;
@@ -126,9 +193,9 @@ async function plantoesDescobertos(ctx: Ctx, a: Record<string, unknown>): Promis
   const ini = lerData(a.data_inicio, hoje, hoje);
   const fim = lerData(a.data_fim, somaDias(ini, 7), hoje);
   if (!periodoValido(ini, fim, 62)) throw new ErroFerramenta("período inválido (máx. 62 dias)");
-  const fonte = await frescor(ctx);
   const h = await resolverHospital(ctx, a.hospital);
-  if (h.aviso) return aviso(h.aviso, fonte);
+  if (h.aviso) return aviso(h.aviso, await frescor(ctx));
+  const fonte = await lerNaHora(ctx, h.ids, ini, fim);
   let q = ctx.svc.from("drescala_escala_v").select(COLS).eq("furo", true).gte("data", ini).lte("data", fim);
   if (h.ids) q = q.in("local_id", h.ids);
   const { data, error } = await q.order("data").order("hospital").order("inicio").order("setor").order("id").limit(LIMITE_LINHAS);
@@ -146,14 +213,14 @@ async function plantoesDescobertos(ctx: Ctx, a: Record<string, unknown>): Promis
 }
 
 async function quemEstaEscalado(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
-  const fonte = await frescor(ctx);
   const h = await resolverHospital(ctx, a.hospital);
-  if (h.aviso) return aviso(h.aviso, fonte);
+  if (h.aviso) return aviso(h.aviso, await frescor(ctx));
   const hoje = hojeBR(ctx.agora);
   if (a.profissional) {
     const p = String(a.profissional).trim();
     const ini = lerData(a.data_inicio, hoje, hoje);
     const fim = lerData(a.data_fim, somaDias(ini, 30), hoje);
+    const fonte = await lerNaHora(ctx, h.ids, ini, fim);
     let q = ctx.svc.from("drescala_escala_v").select(COLS).gte("data", ini).lte("data", fim);
     const f = filtroProfissional(p);
     q = q.ilike(f.coluna, f.padrao);
@@ -175,6 +242,7 @@ async function quemEstaEscalado(ctx: Ctx, a: Record<string, unknown>): Promise<R
   const quando = lerMomento(a.quando, ctx.agora);
   const iso = quando.toISOString();
   const diaQ = hojeBR(quando);
+  const fonte = await lerNaHora(ctx, h.ids, somaDias(diaQ, -1), diaQ);
   // Plantão que começou até 1 dia antes e ainda não acabou.
   let q = ctx.svc.from("drescala_escala_v").select(COLS).gte("data", somaDias(diaQ, -1)).lte("data", diaQ)
     .lte("inicio", iso).gt("fim", iso);
@@ -219,7 +287,7 @@ async function escalasImagem(ctx: Ctx, a: Record<string, unknown>): Promise<Resu
   let mes: string;
   try { mes = lerMes(a.mes, hoje); } catch (e) { throw new ErroFerramenta((e as Error).message); }
   const ini = `${mes}-01`, fim = fimDoMes(mes);
-  const fonte = await frescor(ctx);
+  let fonte = await frescor(ctx);
   const h = await resolverHospital(ctx, a.hospital);
   if (!h.ids) throw new ErroFerramenta("informe o hospital");
   if (h.aviso) return aviso(h.aviso, fonte);
@@ -236,6 +304,8 @@ async function escalasImagem(ctx: Ctx, a: Record<string, unknown>): Promise<Resu
     const nomes = (await locais(ctx)).filter((l) => h.ids!.includes(l.id)).map((l) => l.nome);
     return aviso(`"${a.hospital}" casa com ${nomes.length} hospitais; a imagem é de um só. Qual? ${nomes.join("; ")}`, fonte);
   }
+  // O Heron manda a imagem para a equipe: ela sai da leitura de agora, não da das 6 h.
+  fonte = await lerNaHora(ctx, h.ids, ini, fim);
   // Paginado: um hospital grande passa de 1000 plantões no mês (o PostgREST corta em 1000).
   const rows: Plantao[] = [];
   for (let de = 0; ; de += 1000) {
@@ -288,12 +358,12 @@ async function escalasImagem(ctx: Ctx, a: Record<string, unknown>): Promise<Resu
 export const escalas: Dominio = {
   id: "escalas",
   titulo: "Escalas e plantões (Dr. Escala)",
-  versao: "1.3.0",
+  versao: "1.4.0",
   status: "ativo",
   resumo: "plantões dos hospitais que a GSS escala, plantões descobertos (furos), quem está de plantão e a agenda de um médico.",
   frescor,
   guia: {
-    proposito: "Responde sobre as escalas de plantão dos hospitais que a GSS atende, com o dado do Dr. Escala (o software de escalas da GSS), copiado para o Sigma pelo robô 3 vezes ao dia (6h, 12h e 18h).",
+    proposito: "Responde sobre as escalas de plantão dos hospitais que a GSS atende, com o dado do Dr. Escala (o software de escalas da GSS), copiado para o Sigma pelo robô: todos os hospitais a cada 2 h no horário comercial (6h às 20h) e, quando a pergunta é sobre um hospital específico (até 5), o hospital é relido na hora (leitura de no máximo 15 min).",
     glossario: [
       { termo: "Plantão", definicao: "um turno de um setor de um hospital num dia, com início e fim, que pode ter um médico escalado ou não." },
       { termo: "Plantão descoberto (furo)", definicao: "plantão sem médico alocado no Dr. Escala (\"Sem Profissional Alocado\"). É o que a operação precisa preencher." },
@@ -313,6 +383,7 @@ export const escalas: Dominio = {
     regras: [
       "Hospital pode ser pedido por sigla ou parte do nome (\"hro\", \"gaspar\", \"cepon\"). Se a ferramenta disser que casa com vários, pergunte qual.",
       "Diga sempre a hora da última sincronização quando falar da situação atual: o Dr. Escala pode ter mudado depois dela.",
+      "Pergunta sobre a situação de um hospital: passe o hospital na ferramenta (não filtre a lista geral), porque assim ele é relido no Dr. Escala na hora. A lista de todos os hospitais usa a última leitura geral (até 2 h).",
       "Totais (plantões, descobertos, médicos) já vêm contados no resumo: repita-os, não reconte a lista.",
       "Todo plantão descoberto (furo) que você citar vai com dia, horário, hospital e setor, copiados da linha da ferramenta. Nunca diga só \"1 furo no hospital X\": a operação precisa saber quando e onde para cobrir.",
       "Escala de um hospital em até 7 dias: mostre a tabela em formato de calendário que vem na resposta (setores nas linhas, dias nas colunas), sem trocar por lista. Mês inteiro: ofereça a imagem (escalas_imagem).",

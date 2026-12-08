@@ -103,6 +103,42 @@
       },
       "texto_ao_vivo": true,
       "nota": "O link assinado de download muda a cada chamada; o hash (o fato) é o que tem de ser igual."
+    },
+    {
+      "nome": "furos_hoje",
+      "pergunta": "Tem plantão descoberto hoje? (1ª pergunta do Heron, 24/11)",
+      "ferramenta": "plantoes_descobertos",
+      "argumentos": {
+        "data_inicio": "hoje",
+        "data_fim": "hoje"
+      },
+      "paridade": {
+        "descobertos": "select count(*) from drescala_escala_v where furo and data = '{hoje}'"
+      }
+    },
+    {
+      "nome": "furos_hospital_semana",
+      "pergunta": "Quais furos no Braço do Norte esta semana? (Heron e Ramone perguntam por hospital)",
+      "ferramenta": "plantoes_descobertos",
+      "argumentos": {
+        "hospital": "braco do norte"
+      },
+      "paridade": {
+        "descobertos": "select count(*) from drescala_escala_v where furo and data between '{hoje}' and '{hoje}'::date + 7 and local_id in (select id from drescala_locais where nome ilike '%bra_o do norte%')"
+      }
+    },
+    {
+      "nome": "escala_hospital_amanha_bn",
+      "pergunta": "Como está a escala do Braço do Norte amanhã?",
+      "ferramenta": "escalas_do_hospital",
+      "argumentos": {
+        "hospital": "braco do norte",
+        "data_inicio": "{amanha}"
+      },
+      "paridade": {
+        "plantoes": "select count(*) from drescala_escala_v where data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%bra_o do norte%')",
+        "descobertos": "select count(*) from drescala_escala_v where furo and data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%bra_o do norte%')"
+      }
     }
   ]
 }
