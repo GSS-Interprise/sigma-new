@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { SigZapAudioPlayer, SigZapVideoPlayer } from "@/components/sigzap/SigZapMediaPlayer";
 import { SigZapDocumentCard } from "@/components/sigzap/SigZapDocumentCard";
 import { cn } from "@/lib/utils";
+import { RegistrarContato } from "@/components/conversas/RegistrarContato";
 import { motivoLegivel, nomeModelo, nomeProprio, trechoModelo } from "@/lib/textoDono";
 import {
   PASSO_ROTULO, registrarEnvioSugestao, useBuscaNasMensagens, useListaConversas, useMensagens, useModelosConversa, useNumerosConversa, useTempoRealConversas, useUsosSugestao,
@@ -646,12 +647,13 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial, onAbrirConv
     enabled: !!conversa.lead_id,
     staleTime: 300_000,
     queryFn: async () => {
-      const sel = "conversa_id, campanhas(nome, tipo_envio)";
+      const sel = "conversa_id, campanha_id, campanhas(nome, tipo_envio)";
       const { data } = await (supabase as any).from("campanha_leads").select(sel).eq("lead_id", conversa.lead_id)
         .order("updated_at", { ascending: false }).order("id").limit(10);
-      const linhas = (data || []) as { conversa_id: string | null; campanhas: { nome: string; tipo_envio: string | null } | null }[];
-      const c = (linhas.find((l) => l.conversa_id === conversa.id) || linhas[0])?.campanhas;
-      return c ? { nome: c.nome, manual: c.tipo_envio === "manual" } : null;
+      const linhas = (data || []) as { conversa_id: string | null; campanha_id: string; campanhas: { nome: string; tipo_envio: string | null } | null }[];
+      const escolhida = linhas.find((l) => l.conversa_id === conversa.id) || linhas[0];
+      const c = escolhida?.campanhas;
+      return c ? { nome: c.nome, manual: c.tipo_envio === "manual", id: escolhida?.campanha_id ?? null } : null;
     },
   });
   // Campanha da Zenvia (03/12): as campanhas de lá não estão em campanha_leads; vêm do último disparo para o médico.
@@ -876,6 +878,8 @@ function JanelaConversa({ conversa, numero, userId, sugestaoInicial, onAbrirConv
           </p>
           {qtdNumeros > 1 && <p className="truncate text-xs font-medium text-foreground">Histórico de {qtdNumeros} números da GSS juntos</p>}
         </div>
+        {/* Ligação, proposta ou reunião fora do WhatsApp (08/12, caso Dr. Klaus): registra e tira a conversa do atraso */}
+        <RegistrarContato leadId={conversa.lead_id ?? null} nome={nome} conversationId={conversa.id} campanhaPadraoId={campanhaConversa?.id ?? null} />
         {minha ? (
           <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><UserCheck className="h-4 w-4" /> Sua conversa</span>
         ) : (

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RegistrarContato } from "@/components/conversas/RegistrarContato";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -1692,6 +1693,10 @@ export function LeadProntuarioDialog({ open, onOpenChange, leadId, isNewLead = f
                       <span className="hidden xl:inline">{sendToAcompanhamentoMutation.isPending ? 'Enviando...' : 
                        lead?.status === 'Acompanhamento' ? 'Em Acompanhamento' : 'Acompanhamento'}</span>
                     </Button>
+                  )}
+                  {/* Registrar ligação, proposta ou reunião fora do WhatsApp (08/12, mesmo botão das Conversas) */}
+                  {lead && !isNewLead && leadId && (
+                    <RegistrarContato leadId={leadId} nome={lead.nome || "o médico"} compacto />
                   )}
                   {/* Botão Região de Interesse */}
                   {lead && !isNewLead && (
