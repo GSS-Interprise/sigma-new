@@ -243,6 +243,49 @@ def licitacao_agente(payload):
     return {"json": _perguntar_json(instrucoes, pedido, 110, MODELO_SUGESTAO)}
 
 
+# Currículo maior que isso não é currículo (e não cabe na pergunta de 120 kB do Hermes).
+LIMITE_TEXTO_CV = 60_000
+
+
+def texto_do_pdf(pdf_b64):
+    """Extrai o texto do PDF aqui no worker (pypdf no venv), para o Claude receber o currículo real. PDF escaneado
+    (imagem, sem texto) dá RuntimeError("pdf-sem-texto"): a edge do Talentos cai no OpenRouter, que lê a imagem."""
+    import base64
+    import io
+    from pypdf import PdfReader  # só carrega quando a rotina do Talentos roda
+    try:
+        leitor = PdfReader(io.BytesIO(base64.b64decode(pdf_b64, validate=True)))
+        texto = "\n".join((p.extract_text() or "") for p in leitor.pages[:15])
+    except Exception as e:  # noqa: BLE001 — PDF corrompido ou protegido: vale como sem texto
+        raise RuntimeError(f"pdf-ilegivel: {type(e).__name__}") from e
+    texto = re.sub(r"[ \t]+", " ", texto).strip()
+    if len(texto) < 200:
+        raise RuntimeError("pdf-sem-texto")
+    return texto[:LIMITE_TEXTO_CV]
+
+
+def talentos(payload):
+    """Talentos GSS (Raul, 08/12/2026): análise de currículo, nota dos perfis do LinkedIn e fit pelo Claude da GSS.
+    Veio depois de a IA barata do OpenRouter dar 95% a uma candidata sem a experiência que ela "resumiu" (não tinha
+    lido o PDF). A edge do Talentos (outro projeto Supabase) pede pela fila do Sigma com a service_role do Sigma e cai
+    no OpenRouter sem login, com erro ou demora. Com `pdf_b64`, o texto do PDF entra no pedido no lugar de
+    "{{CURRICULO}}" e volta em `texto_extraido` (o Talentos grava para não reler o PDF). Sonnet: a nota decide quem a
+    equipe chama e não pode inventar. Payload com dado de candidato: sai da fila no rotina_concluir; a edge apaga o
+    resultado depois de ler."""
+    instrucoes = str((payload or {}).get("instrucoes") or "").strip()
+    pedido = str((payload or {}).get("pedido") or "").strip()
+    texto_cv = None
+    if (payload or {}).get("pdf_b64"):
+        texto_cv = texto_do_pdf(str(payload["pdf_b64"]))
+        marcador = "{{CURRICULO}}"
+        bloco = f"=== CURRÍCULO (texto extraído do PDF) ===\n{texto_cv}\n=== FIM DO CURRÍCULO ==="
+        pedido = pedido.replace(marcador, bloco) if marcador in pedido else f"{pedido}\n\n{bloco}"
+    resultado = {"json": _perguntar_json(instrucoes, pedido, 110, MODELO_SUGESTAO)}
+    if texto_cv:
+        resultado["texto_extraido"] = texto_cv
+    return resultado
+
+
 def sair(_payload=None):
     try:
         TOKEN.unlink()
@@ -261,4 +304,5 @@ ROTINAS = {
     "ia_claude_sugerir_resposta": sugerir_resposta,
     "ia_claude_robo_sigma": robo_sigma,
     "ia_claude_licitacao_agente": licitacao_agente,
+    "ia_claude_talentos": talentos,
 }

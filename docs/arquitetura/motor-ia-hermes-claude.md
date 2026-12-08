@@ -86,6 +86,24 @@ sem abrir o conteúdo de nenhum pedido; migration `20261125130000_motor_ia_robo_
   refazer login, testar, desconectar, o passo a passo do login para quem não é técnico e o bloco "Onde o Claude é
   usado" (cada processo com o último motor que respondeu e quando).
 
+### Talentos GSS no Claude (08/12/2026)
+
+`ia_claude_talentos`: análise de currículo, nota dos perfis do LinkedIn e fit do Talentos GSS (outro projeto
+Supabase, repo `rh-gss/talentos-gss`). Nasceu de uma nota errada: o OpenRouter barato (`gemini-2.5-flash-lite`) deu
+95% a uma candidata sem a experiência que ele "resumiu", porque não tinha lido o PDF. Raul mandou usar o Claude da GSS
+e refazer as 153 análises antigas na hora (não na madrugada).
+
+- **Acesso estreito:** o Talentos não guarda a service_role do Sigma. Usa a chave anon do Sigma + uma chave própria
+  (secret `SIGMA_TALENTOS_CHAVE` do Talentos; no Sigma só o sha256, em `talentos_acesso`) e só as funções
+  `talentos_claude_pedir/ler/desistir` (migração `20261208150000`). `ler` apaga o resultado ao entregar.
+- **PDF:** o worker extrai o texto com `pypdf` (instalado no venv de `/opt/sigma-rotinas`) e põe no lugar de
+  `{{CURRICULO}}`; devolve `texto_extraido` à parte. PDF escaneado (sem texto) = erro `pdf-sem-texto` e o Talentos
+  cai no OpenRouter, que lê a imagem.
+- **Modelo:** Sonnet (`MODELO_SUGESTAO`): a nota decide quem a equipe chama e não pode inventar. ~10-25 s por currículo.
+- **Reserva:** `_shared/claude-gss.ts` do Talentos espera até 80 s (desiste em 30 s se a VPS não pegar) e cai no
+  OpenRouter. O motor de cada análise fica em `resumo_ia.motor`.
+- **Dado de candidato:** payload apagado no `rotina_concluir`, tipo escondido da leitura da fila.
+
 ## Regras para um processo novo usar o Claude
 
 1. Definido com a GSS: o que faz, quais dados vê (atenção a dado de médico e de paciente: LGPD) e quanto da cota usa.

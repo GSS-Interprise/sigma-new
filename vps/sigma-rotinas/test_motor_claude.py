@@ -39,10 +39,11 @@ class TestMotorClaude(unittest.TestCase):
         self.assertLessEqual(len(m.ultima_linha_segura("x" * 500)), 200)
 
     def test_rotinas_registradas_batem_com_a_fila(self):
-        # Os mesmos tipos ia_claude_* que rotina_pedir aceita (última versão: 20261125110000).
+        # Os mesmos tipos ia_claude_* que rotina_pedir aceita (última versão: 20261208140000).
         self.assertEqual(sorted(m.ROTINAS), sorted([
             "ia_claude_situacao", "ia_claude_login", "ia_claude_codigo", "ia_claude_teste", "ia_claude_sair",
-            "ia_claude_assistente_campanha", "ia_claude_sugerir_resposta", "ia_claude_robo_sigma"]))
+            "ia_claude_assistente_campanha", "ia_claude_sugerir_resposta", "ia_claude_robo_sigma",
+            "ia_claude_licitacao_agente", "ia_claude_talentos"]))
 
     def test_json_da_resposta_tira_o_texto_em_volta(self):
         self.assertEqual(m.json_da_resposta('{"a": 1}'), {"a": 1})
@@ -100,6 +101,29 @@ class TestMotorClaude(unittest.TestCase):
             m.login_codigo({"codigo": "curto"})
         with self.assertRaises(RuntimeError):
             m.login_codigo({"codigo": "tem espaco no meio 12345"})
+
+    def test_talentos_poe_o_curriculo_no_marcador_e_devolve_o_texto(self):
+        pedidos = []
+        orig_pdf, orig_perg = m.texto_do_pdf, m._perguntar_json
+        m.texto_do_pdf = lambda b64: "Bacharela em Direito. Construtora, RH."
+        m._perguntar_json = lambda instr, pedido, tempo, modelo=m.MODELO: pedidos.append((pedido, modelo)) or {"score": 70}
+        try:
+            r = m.talentos({"instrucoes": "Avalie.", "pedido": "VAGA: X\n{{CURRICULO}}\nfim", "pdf_b64": "AAAA"})
+        finally:
+            m.texto_do_pdf, m._perguntar_json = orig_pdf, orig_perg
+        self.assertEqual(r, {"json": {"score": 70}, "texto_extraido": "Bacharela em Direito. Construtora, RH."})
+        pedido, modelo = pedidos[0]
+        self.assertIn("Construtora, RH.", pedido)
+        self.assertNotIn("{{CURRICULO}}", pedido)
+        self.assertEqual(modelo, m.MODELO_SUGESTAO)  # nota de candidato não fica no Haiku
+
+    def test_talentos_sem_pdf_nao_devolve_texto(self):
+        orig = m._perguntar_json
+        m._perguntar_json = lambda instr, pedido, tempo, modelo=m.MODELO: {"notas": []}
+        try:
+            self.assertEqual(m.talentos({"instrucoes": "a", "pedido": "b"}), {"json": {"notas": []}})
+        finally:
+            m._perguntar_json = orig
 
 
 if __name__ == "__main__":
