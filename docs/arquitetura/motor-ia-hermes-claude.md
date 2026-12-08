@@ -99,6 +99,11 @@ e refazer as 153 análises antigas na hora (não na madrugada).
 - **PDF:** o worker extrai o texto com `pypdf` (instalado no venv de `/opt/sigma-rotinas`) e põe no lugar de
   `{{CURRICULO}}`; devolve `texto_extraido` à parte. PDF escaneado (sem texto) = erro `pdf-sem-texto` e o Talentos
   cai no OpenRouter, que lê a imagem.
+- **Arquivo por link (desde a tarde de 08/12):** a análise de currículo manda `arquivo_url` (URL assinada do Storage
+  do Talentos, 10 min) + `arquivo_tipo` (`pdf` ou `docx`) em vez do base64: PDF de 5 MB em base64 estourava a memória
+  da edge (`WORKER_RESOURCE_LIMIT`). O worker baixa (até 25 MB, só de `https://<ref>.supabase.co/storage/v1/object/sign/`)
+  e lê PDF com `pypdf` ou Word (`.docx`) pelo XML. Currículo em `.docx` só o Claude da GSS lê; o OpenRouter de
+  reserva fica só para PDF.
 - **Modelo:** Sonnet (`MODELO_SUGESTAO`): a nota decide quem a equipe chama e não pode inventar. ~10-25 s por currículo.
 - **Reserva:** `_shared/claude-gss.ts` do Talentos espera até 80 s (desiste em 30 s se a VPS não pegar) e cai no
   OpenRouter. O motor de cada análise fica em `resumo_ia.motor`.

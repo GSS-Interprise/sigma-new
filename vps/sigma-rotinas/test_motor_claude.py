@@ -125,6 +125,27 @@ class TestMotorClaude(unittest.TestCase):
         finally:
             m._perguntar_json = orig
 
+    def test_docx_vira_texto_por_paragrafo(self):
+        import io as _io
+        import zipfile
+        corpo = "".join(f"<w:p><w:r><w:t>Linha {i} com experiencia em contratos publicos de saude.</w:t></w:r></w:p>" for i in range(6))
+        xml = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+               + corpo + "</w:body></w:document>")
+        buf = _io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("word/document.xml", xml)
+        texto = m.texto_do_docx(buf.getvalue())
+        self.assertTrue(texto.startswith("Linha 0 com experiencia"))
+        self.assertEqual(texto.count("\n"), 5)
+        with self.assertRaises(RuntimeError):
+            m.texto_do_docx(b"nao e zip")
+
+    def test_baixar_arquivo_so_aceita_url_assinada_do_supabase(self):
+        for url in ("http://x.supabase.co/storage/v1/object/sign/a", "https://evil.com/storage/v1/object/sign/a",
+                    "https://abc.supabase.co/rest/v1/candidatos", ""):
+            with self.assertRaises(RuntimeError):
+                m.baixar_arquivo(url)
+
 
 if __name__ == "__main__":
     unittest.main()

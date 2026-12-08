@@ -264,6 +264,40 @@ def texto_do_pdf(pdf_b64):
     return texto[:LIMITE_TEXTO_CV]
 
 
+def texto_do_docx(dados):
+    """Word (.docx) é um zip com word/document.xml: o texto sai dos <w:t>, um parágrafo por <w:p>. Só biblioteca padrão."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+    try:
+        with zipfile.ZipFile(io.BytesIO(dados)) as z:
+            raiz = ElementTree.fromstring(z.read("word/document.xml"))
+    except Exception as e:  # noqa: BLE001 — .doc antigo ou arquivo corrompido
+        raise RuntimeError(f"docx-ilegivel: {type(e).__name__}") from e
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    paragrafos = ["".join(t.text or "" for t in p.iter(f"{w}t")) for p in raiz.iter(f"{w}p")]
+    texto = re.sub(r"[ \t]+", " ", "\n".join(x for x in paragrafos if x.strip())).strip()
+    if len(texto) < 200:
+        raise RuntimeError("docx-sem-texto")
+    return texto[:LIMITE_TEXTO_CV]
+
+
+# Currículo maior que isso não é currículo (protege a memória do serviço, MemoryMax=1G).
+LIMITE_ARQUIVO_BYTES = 25 * 1024 * 1024
+
+
+def baixar_arquivo(url):
+    """Baixa o currículo pela URL assinada do storage do Talentos (vale 10 min). Só https do Supabase."""
+    import urllib.request
+    if not re.match(r"^https://[a-z0-9]+\.supabase\.co/storage/v1/object/sign/", url or ""):
+        raise RuntimeError("arquivo_url fora do storage do Talentos")
+    with urllib.request.urlopen(url, timeout=60) as r:
+        dados = r.read(LIMITE_ARQUIVO_BYTES + 1)
+    if len(dados) > LIMITE_ARQUIVO_BYTES:
+        raise RuntimeError("arquivo grande demais")
+    return dados
+
+
 def talentos(payload):
     """Talentos GSS (Raul, 08/12/2026): análise de currículo, nota dos perfis do LinkedIn e fit pelo Claude da GSS.
     Veio depois de a IA barata do OpenRouter dar 95% a uma candidata sem a experiência que ela "resumiu" (não tinha
@@ -275,8 +309,17 @@ def talentos(payload):
     instrucoes = str((payload or {}).get("instrucoes") or "").strip()
     pedido = str((payload or {}).get("pedido") or "").strip()
     texto_cv = None
-    if (payload or {}).get("pdf_b64"):
+    if (payload or {}).get("arquivo_url"):
+        # 08/12: link em vez de base64; um PDF de 5 MB estourava a memória da edge. Word (.docx) também entra aqui.
+        import base64
+        dados = baixar_arquivo(str(payload["arquivo_url"]))
+        if str(payload.get("arquivo_tipo") or "pdf") == "docx":
+            texto_cv = texto_do_docx(dados)
+        else:
+            texto_cv = texto_do_pdf(base64.b64encode(dados).decode())
+    elif (payload or {}).get("pdf_b64"):
         texto_cv = texto_do_pdf(str(payload["pdf_b64"]))
+    if texto_cv is not None:
         marcador = "{{CURRICULO}}"
         bloco = f"=== CURRÍCULO (texto extraído do PDF) ===\n{texto_cv}\n=== FIM DO CURRÍCULO ==="
         pedido = pedido.replace(marcador, bloco) if marcador in pedido else f"{pedido}\n\n{bloco}"
