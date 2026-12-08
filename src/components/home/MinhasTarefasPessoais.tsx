@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { differenceInCalendarDays, format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Check, Lock, Plus, Repeat, Trash2 } from "lucide-react";
+import { Check, Lock, Plus, Repeat, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -61,6 +61,7 @@ export function MinhasTarefasPessoais() {
   const [editando, setEditando] = useState<string | null>(null);
   const [rascunho, setRascunho] = useState("");
   const [todas, setTodas] = useState(false);
+  const [verConcluidas, setVerConcluidas] = useState(false);
 
   const { data: tarefas = [], isLoading, isError } = useQuery({
     queryKey: [...CHAVE, user?.id],
@@ -83,6 +84,22 @@ export function MinhasTarefasPessoais() {
           vistas.add(t.recorrencia_id);
           return true;
         });
+    },
+  });
+
+  // Concluídas (Ramone, 08/12/2026: "as concluídas somem? não consigo ver mais?"). Só carrega quando ela abre;
+  // as 30 mais recentes bastam para conferir e reabrir sem pesar a Home.
+  const { data: concluidas = [], isLoading: carregandoConcluidas } = useQuery({
+    queryKey: [...CHAVE, "concluidas", user?.id],
+    enabled: !!user?.id && verConcluidas,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("worklist_tarefas")
+        .select("id, titulo, concluida_em")
+        .eq("modulo", "demandas").eq("escopo", "pessoal").eq("created_by", user!.id)
+        .eq("status", "concluida").is("deleted_at", null)
+        .order("concluida_em", { ascending: false, nullsFirst: false }).order("id").limit(30);
+      if (error) throw error;
+      return (data ?? []) as { id: string; titulo: string; concluida_em: string | null }[];
     },
   });
 
@@ -271,12 +288,49 @@ export function MinhasTarefasPessoais() {
           })}
         </ul>
       )}
-      {tarefas.length > VISIVEIS && (
-        <button type="button" onClick={() => setTodas(!todas)}
-          className="border-t px-5 py-2.5 text-left text-sm font-medium text-primary hover:underline">
-          {todas ? "Mostrar menos" : `Ver as ${tarefas.length}`}
-        </button>
+      {verConcluidas && (
+        <div className="border-t bg-muted/30">
+          <p className="px-5 pb-1 pt-2.5 text-xs font-medium text-muted-foreground">Concluídas</p>
+          {carregandoConcluidas && <div className="px-5 pb-3"><Skeleton className="h-8 w-full" /></div>}
+          {!carregandoConcluidas && concluidas.length === 0 && (
+            <p className="px-5 pb-3 text-sm text-muted-foreground">Nenhuma tarefa concluída ainda.</p>
+          )}
+          {concluidas.length > 0 && (
+            <ul className="pb-1">
+              {concluidas.map((t) => (
+                <li key={t.id} className="flex items-center gap-3 px-5 py-1.5">
+                  <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground line-through" title={t.titulo}>{t.titulo}</span>
+                  {t.concluida_em && (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {format(new Date(t.concluida_em), "dd/MM")}
+                    </span>
+                  )}
+                  <Button type="button" variant="ghost" size="sm" className="h-7 shrink-0 gap-1 px-2 text-xs"
+                    disabled={alterar.isPending}
+                    onClick={() => alterar.mutate({ id: t.id, patch: { status: "aberta", concluida_em: null } }, {
+                      onSuccess: () => toast.success("Tarefa reaberta. Ela voltou para a lista."),
+                    })}>
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Reabrir
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
+      <div className="flex items-center gap-4 border-t px-5 py-2.5">
+        {tarefas.length > VISIVEIS && (
+          <button type="button" onClick={() => setTodas(!todas)}
+            className="text-sm font-medium text-primary hover:underline">
+            {todas ? "Mostrar menos" : `Ver as ${tarefas.length}`}
+          </button>
+        )}
+        <button type="button" onClick={() => setVerConcluidas(!verConcluidas)} aria-expanded={verConcluidas}
+          className="ml-auto text-sm text-muted-foreground hover:text-foreground hover:underline">
+          {verConcluidas ? "Esconder concluídas" : "Ver concluídas"}
+        </button>
+      </div>
     </section>
   );
 }
