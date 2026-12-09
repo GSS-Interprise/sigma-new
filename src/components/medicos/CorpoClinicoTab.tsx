@@ -1,8 +1,12 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
-import { Plus, Upload, FileDown, ArrowUpDown, Pencil, Ban } from "lucide-react";
+import { Plus, Upload, FileDown, ArrowUpDown, Pencil, Ban, ChevronRight, Hospital, Loader2, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { FichaMedicoSheet, SituacaoMedico, iniciais, type MedicoDaFicha } from "./FichaMedicoSheet";
 import { toast } from "sonner";
 import { exportMedicosToPDF } from "@/lib/pdfExport";
 import { MedicoDialog } from "./MedicoDialog";
@@ -21,7 +25,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
 import { formatPhoneForDisplay } from "@/lib/phoneUtils";
 import {
   Tooltip,
@@ -59,9 +62,25 @@ export function CorpoClinicoTab() {
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [selectedMedico, setSelectedMedico] = useState<any>(null);
-  const [sortField, setSortField] = useState<SortField | null>(null);
+  // Ordem alfabética por padrão (09/12/2026): a do cadastro mais novo punha no topo quem acabou de entrar pelo Drive.
+  const [sortField, setSortField] = useState<SortField | null>('nome_completo');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [activeMetricFilters, setActiveMetricFilters] = useState<string[]>([]);
+  // Ficha do médico (clique na linha) e filtro "já trabalhou em" (RPC medicos_do_hospital, mesmo casamento por nome da
+  // ficha). Pergunta da Ramone que motivou: "quem do corpo clínico já trabalhou no hospital X?".
+  const [ficha, setFicha] = useState<MedicoDaFicha | null>(null);
+  // /medicos?lead=<id> (botão "Abrir prontuário" do acompanhamento de campanha) abre o prontuário desse lead.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    const lead = params.get('lead');
+    if (!lead) return;
+    setSelectedLeadId(lead);
+    setProntuarioDialogOpen(true);
+    params.delete('lead');
+    setParams(params, { replace: true });
+  }, [params, setParams]);
+  const [hospitalDigitado, setHospitalDigitado] = useState("");
+  const hospitalBusca = useDebouncedValue(hospitalDigitado.trim(), 400);
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [isAdmin, setIsAdmin] = useState(false);
@@ -231,6 +250,22 @@ export function CorpoClinicoTab() {
     staleTime: 1000 * 60 * 5, // Cache por 5 minutos
   });
 
+  const trabalhouEm = useQuery({
+    queryKey: ['medicos-do-hospital', hospitalBusca],
+    enabled: hospitalBusca.length >= 3,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- RPC nova fora dos tipos gerados
+      const { data, error } = await (supabase as any).rpc('medicos_do_hospital', { p_hospital: hospitalBusca, p_limite: 500 });
+      if (error) throw error;
+      const ids = new Set<string>();
+      const hospitais = new Set<string>();
+      for (const l of (data ?? []) as Array<{ medico_id: string; hospital: string }>) { ids.add(l.medico_id); hospitais.add(l.hospital); }
+      return { ids, hospitais: [...hospitais].sort() };
+    },
+    staleTime: 5 * 60_000,
+  });
+  const filtroHospitalAtivo = hospitalBusca.length >= 3 && !!trabalhouEm.data;
+
   const { data: clientes = [] } = useQuery({
     queryKey: ['clientes-ativos'],
     queryFn: async () => {
@@ -325,7 +360,9 @@ export function CorpoClinicoTab() {
          Array.isArray(medico.alocado_cliente_id) &&
          medico.alocado_cliente_id.some(clienteId => selectedClientes.includes(clienteId)));
       
-      return matchesSearch && matchesEspecialidade && matchesCliente;
+      const matchesHospital = !filtroHospitalAtivo || trabalhouEm.data!.ids.has(medico.id);
+
+      return matchesSearch && matchesEspecialidade && matchesCliente && matchesHospital;
     });
 
     // Aplicar filtros de métricas (múltiplos filtros combinados)
@@ -363,7 +400,7 @@ export function CorpoClinicoTab() {
     }
 
     return result;
-  }, [medicos, searchTerm, selectedEspecialidades, selectedClientes, activeMetricFilters, pendenciaEsp]);
+  }, [medicos, searchTerm, selectedEspecialidades, selectedClientes, activeMetricFilters, pendenciaEsp, filtroHospitalAtivo, trabalhouEm.data]);
 
   const handleEspecialidadeToggle = (especialidade: string) => {
     setSelectedEspecialidades(prev =>
@@ -383,6 +420,34 @@ export function CorpoClinicoTab() {
     setSelectedEspecialidades([]);
     setPendenciaEsp(null);
     setActiveMetricFilters([]);
+    setHospitalDigitado("");
+  };
+
+  // Editar abre o prontuário (lead) e, sem lead, o cadastro antigo. Usado pelo lápis e pelo "Editar cadastro" da ficha.
+  const abrirEdicao = async (medico: MedicoDaFicha) => {
+    if (medico.lead_id) {
+      setSelectedLeadId(medico.lead_id);
+      setProntuarioDialogOpen(true);
+      return;
+    }
+    // Defesa contra cache desatualizado: se o médico foi migrado mas o objeto local ainda não tem lead_id,
+    // procura por CPF antes de cair no MedicoDialog antigo.
+    const cpfDigits = (medico.cpf || '').replace(/\D/g, '');
+    if (cpfDigits) {
+      const { data: leadByCpf } = await supabase
+        .from('leads')
+        .select('id')
+        .or(`cpf.eq.${cpfDigits},cpf.eq.${medico.cpf}`)
+        .maybeSingle();
+      if (leadByCpf?.id) {
+        queryClient.invalidateQueries({ queryKey: ['corpo-clinico'] });
+        setSelectedLeadId(leadByCpf.id);
+        setProntuarioDialogOpen(true);
+        return;
+      }
+    }
+    setSelectedMedico(medico);
+    setMedicoDialogOpen(true);
   };
 
   const handleMetricFilterClick = (filter: string) => {
@@ -408,8 +473,8 @@ export function CorpoClinicoTab() {
       let bValue: any;
 
       if (sortField === 'nome_completo') {
-        aValue = a.nome_completo || '';
-        bValue = b.nome_completo || '';
+        aValue = (a.nome_completo || '').trim();
+        bValue = (b.nome_completo || '').trim();
       } else if (sortField === 'especialidade') {
         aValue = Array.isArray(a.especialidade) ? a.especialidade.join(', ') : a.especialidade || '';
         bValue = Array.isArray(b.especialidade) ? b.especialidade.join(', ') : b.especialidade || '';
@@ -448,229 +513,182 @@ export function CorpoClinicoTab() {
         onClienteToggle={handleClienteToggle}
         onEspecialidadeToggle={handleEspecialidadeToggle}
         onClearFilters={handleClearFilters}
+        extra={
+            <div className="relative w-full sm:w-72">
+              <Hospital className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={hospitalDigitado}
+                onChange={(e) => setHospitalDigitado(e.target.value)}
+                placeholder="Já trabalhou em (hospital)"
+                aria-label="Filtrar quem já trabalhou num hospital"
+                className="pl-8 pr-8"
+              />
+              {hospitalDigitado && (
+                <button type="button" aria-label="Limpar hospital" onClick={() => setHospitalDigitado("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+        }
+        outroFiltroAtivo={hospitalDigitado.length > 0 || activeMetricFilters.length > 0}
       />
 
-      <div className="flex items-center justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-[9rem] flex-1 flex-wrap items-center gap-2">
+          {hospitalBusca.length < 3 && !isLoading && (
+            <p className="whitespace-nowrap text-sm text-muted-foreground">{sortedMedicos.length} de {medicos?.length ?? 0} médicos</p>
+          )}
+          {hospitalBusca.length >= 3 && (
+            <p className="min-w-0 text-sm text-muted-foreground" aria-live="polite">
+              {trabalhouEm.isFetching ? <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Procurando nas escalas…</span>
+                : trabalhouEm.error ? <span className="text-red-700">Não deu para buscar: {(trabalhouEm.error as Error).message}</span>
+                : trabalhouEm.data && trabalhouEm.data.hospitais.length === 0 ? `Nenhum médico com plantão em "${hospitalBusca}" nas escalas do Sigma.`
+                : trabalhouEm.data ? <span className="line-clamp-1" title={trabalhouEm.data.hospitais.join(", ")}>
+                    {trabalhouEm.data.ids.size} {trabalhouEm.data.ids.size === 1 ? "médico já trabalhou" : "médicos já trabalharam"} em {trabalhouEm.data.hospitais.join(", ")}
+                  </span> : null}
+            </p>
+          )}
+        </div>
         <div className="flex flex-wrap justify-end gap-2">
-          <Button
-            variant="outline"
-            onClick={() => exportMedicosToPDF(filteredMedicos, filteredMedicos.length)}
-          >
+          <Button variant="outline" onClick={() => exportMedicosToPDF(filteredMedicos, filteredMedicos.length)}>
             <FileDown className="mr-2 h-4 w-4" />
             Exportar PDF
           </Button>
           {isAdmin && (
-            <Button
-              variant="outline"
-              onClick={() => setImportDialogOpen(true)}
-            >
+            <Button variant="outline" onClick={() => setImportDialogOpen(true)}>
               <Upload className="mr-2 h-4 w-4" />
               Importar Excel
             </Button>
           )}
-          <Button onClick={() => {
-            setSelectedLeadId(null);
-            setProntuarioDialogOpen(true);
-          }}>
-            <Plus className="mr-2 h-4 w-4" />
-            Novo Médico
-          </Button>
           <Button
             variant="outline"
             title="Quem presta serviço e não é médico: sem CRM nem especialidade"
-            onClick={() => {
-              setSelectedMedico(null);
-              setNovoPrestador(true);
-              setMedicoDialogOpen(true);
-            }}
+            onClick={() => { setSelectedMedico(null); setNovoPrestador(true); setMedicoDialogOpen(true); }}
           >
             <Plus className="mr-2 h-4 w-4" />
             Novo prestador
           </Button>
+          <Button onClick={() => { setSelectedLeadId(null); setProntuarioDialogOpen(true); }}>
+            <Plus className="mr-2 h-4 w-4" />
+            Novo médico
+          </Button>
         </div>
       </div>
 
-      <div className="rounded-md border">
-        <Table>
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <Table className="table-fixed">
           <TableHeader>
-            <TableRow>
-              <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleSort('nome_completo')}
-                  className="h-8 gap-1 font-semibold"
-                >
-                  Nome
-                  <ArrowUpDown className="h-3 w-3" />
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableHead className="w-[30%]">
+                <Button variant="ghost" size="sm" onClick={() => handleSort('nome_completo')} className="-ml-3 h-8 gap-1 font-semibold">
+                  Médico <ArrowUpDown className="h-3 w-3" />
                 </Button>
               </TableHead>
-              <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleSort('especialidade')}
-                  className="h-8 gap-1 font-semibold"
-                >
-                  Especialidade
-                  <ArrowUpDown className="h-3 w-3" />
+              <TableHead className="w-[24%]">
+                <Button variant="ghost" size="sm" onClick={() => handleSort('especialidade')} className="-ml-3 h-8 gap-1 font-semibold">
+                  Especialidade <ArrowUpDown className="h-3 w-3" />
                 </Button>
               </TableHead>
-              <TableHead>Unidades Vinculadas</TableHead>
-              <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleSort('status_contrato')}
-                  className="h-8 gap-1 font-semibold"
-                >
-                  Status Contrato
-                  <ArrowUpDown className="h-3 w-3" />
+              <TableHead className="w-[19%] font-semibold">Unidades</TableHead>
+              <TableHead className="w-[15%]">
+                <Button variant="ghost" size="sm" onClick={() => handleSort('status_contrato')} className="-ml-3 h-8 gap-1 font-semibold">
+                  Situação <ArrowUpDown className="h-3 w-3" />
                 </Button>
               </TableHead>
-              <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleSort('telefone')}
-                  className="h-8 gap-1 font-semibold"
-                >
-                  Telefone
-                  <ArrowUpDown className="h-3 w-3" />
-                </Button>
-              </TableHead>
-              <TableHead className="text-right">Ações</TableHead>
+              <TableHead className="w-[12%] text-right"><span className="sr-only">Ações</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              <TableRow>
-                <TableCell colSpan={6} className="text-center">
-                  Carregando...
-                </TableCell>
-              </TableRow>
+              Array.from({ length: 6 }).map((_, i) => (
+                <TableRow key={i}><TableCell colSpan={5}><div className="h-9 animate-pulse rounded bg-muted/60" /></TableCell></TableRow>
+              ))
             ) : sortedMedicos.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center">
-                  Nenhum médico encontrado
+                <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
+                  Nenhum médico com esses filtros.{" "}
+                  <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={handleClearFilters}>Limpar filtros</button>
                 </TableCell>
               </TableRow>
             ) : (
-              sortedMedicos.map((medico) => (
-                <TableRow key={medico.id}>
-                  <TableCell className="font-medium">
-                    {medico.nome_completo}
-                  </TableCell>
-                  <TableCell>
-                    {Array.isArray(medico.especialidade) && medico.especialidade.length > 0
-                      ? medico.especialidade.map(formatarEspecialidade).join(', ')
-                      : medico.prestador_nao_medico
-                      ? <span className="text-muted-foreground">Prestador de serviço</span>
-                      : <span className="text-muted-foreground">Sem especialidade</span>}
-                  </TableCell>
-                  <TableCell>
-                    {medico.unidades_vinculadas && medico.unidades_vinculadas.length > 0
-                      ? medico.unidades_vinculadas.map((u: any) => {
-                          const codigo = u.unidade_codigo ? `${u.unidade_codigo} - ` : '';
-                          return `${u.cliente_nome} - ${codigo}${u.unidade_nome}`;
-                        }).join(', ')
-                      : '-'}
-                  </TableCell>
-                  <TableCell>
-                    {medico.status_contrato ? (() => {
-                      const status = medico.status_contrato.toLowerCase();
-                      let badgeClass = '';
-                      if (status === 'ativo') {
-                        badgeClass = 'bg-primary text-primary-foreground';
-                      } else if (status === 'inativo') {
-                        badgeClass = 'bg-foreground text-background';
-                      } else if (status === 'cancelado') {
-                        badgeClass = 'bg-destructive text-destructive-foreground';
-                      } else if (status === 'pendente') {
-                        badgeClass = 'bg-warning text-warning-foreground';
-                      }
-                      return (
-                        <Badge className={badgeClass}>
-                          {medico.status_contrato.charAt(0).toUpperCase() + medico.status_contrato.slice(1).toLowerCase()}
-                        </Badge>
-                      );
-                    })() : (
-                      <span className="text-muted-foreground text-sm">Não definido</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    {medico.phone_e164 ? formatPhoneForDisplay(medico.phone_e164) : '-'}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <TooltipProvider>
-                      <div className="flex items-center justify-end gap-1">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="icon"
-                              className="h-8 w-8"
-                              onClick={async () => {
-                                // If medico has lead_id, open LeadProntuarioDialog
-                                if (medico.lead_id) {
-                                  setSelectedLeadId(medico.lead_id);
-                                  setProntuarioDialogOpen(true);
-                                  return;
-                                }
-                                // Defesa contra cache desatualizado: se o médico foi
-                                // migrado mas o objeto local ainda não tem lead_id,
-                                // procura por CPF antes de cair no MedicoDialog antigo.
-                                const cpfDigits = (medico.cpf || '').replace(/\D/g, '');
-                                if (cpfDigits) {
-                                  const { data: leadByCpf } = await supabase
-                                    .from('leads')
-                                    .select('id')
-                                    .or(`cpf.eq.${cpfDigits},cpf.eq.${medico.cpf}`)
-                                    .maybeSingle();
-                                  if (leadByCpf?.id) {
-                                    queryClient.invalidateQueries({ queryKey: ['corpo-clinico'] });
-                                    setSelectedLeadId(leadByCpf.id);
-                                    setProntuarioDialogOpen(true);
-                                    return;
-                                  }
-                                }
-                                // Legacy medicos without lead_id use MedicoDialog
-                                setSelectedMedico(medico);
-                                setMedicoDialogOpen(true);
-                              }}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Editar médico</TooltipContent>
-                        </Tooltip>
-                        
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button 
-                              variant="ghost" 
-                              size="icon"
-                              className="h-8 w-8 text-destructive hover:text-destructive"
-                              onClick={() => addToBlacklistMutation.mutate({
-                                medicoId: medico.id,
-                                phone: medico.phone_e164,
-                                nome: medico.nome_completo
-                              })}
-                            >
-                              <Ban className="h-4 w-4" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Adicionar à blacklist</TooltipContent>
-                        </Tooltip>
+              sortedMedicos.map((medico) => {
+                const esp = Array.isArray(medico.especialidade) && medico.especialidade.length > 0
+                  ? medico.especialidade.map(formatarEspecialidade).join(', ') : '';
+                const unidades = (medico.unidades_vinculadas ?? []).map((u) => [u.cliente_nome, u.unidade_codigo, u.unidade_nome].filter(Boolean).join(' · '));
+                const apoio = [medico.crm ? (/^crm/i.test(medico.crm) ? medico.crm : `CRM ${medico.crm}`) : null, medico.phone_e164 ? formatPhoneForDisplay(medico.phone_e164) : null].filter(Boolean).join(' · ');
+                return (
+                  <TableRow
+                    key={medico.id}
+                    tabIndex={0}
+                    aria-label={`Abrir a ficha de ${medico.nome_completo}`}
+                    onClick={() => setFicha(medico)}
+                    onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setFicha(medico); } }}
+                    className="group cursor-pointer focus-visible:bg-muted/60 focus-visible:outline-none"
+                  >
+                    <TableCell>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span aria-hidden className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
+                          {iniciais(medico.nome_completo || '?')}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium" title={medico.nome_completo}>{medico.nome_completo}</span>
+                          {apoio && <span className="block truncate text-xs text-muted-foreground" title={apoio}>{apoio}</span>}
+                        </span>
                       </div>
-                    </TooltipProvider>
-                  </TableCell>
-                </TableRow>
-              ))
+                    </TableCell>
+                    <TableCell>
+                      {esp
+                        ? <span className="line-clamp-2 text-sm" title={esp}>{esp}</span>
+                        : <span className="text-sm text-muted-foreground">{medico.prestador_nao_medico ? 'Prestador de serviço' : 'Sem especialidade'}</span>}
+                    </TableCell>
+                    <TableCell>
+                      {unidades.length
+                        ? <span className="line-clamp-2 text-sm" title={unidades.join('\n')}>{unidades.join(', ')}</span>
+                        : <span className="text-sm text-muted-foreground">Nenhuma</span>}
+                    </TableCell>
+                    <TableCell><SituacaoMedico medico={medico} /></TableCell>
+                    <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                      <TooltipProvider>
+                        <div className="flex items-center justify-end gap-0.5">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Editar cadastro" onClick={() => abrirEdicao(medico)}>
+                                <Pencil className="h-4 w-4" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Editar cadastro</TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost" size="icon" aria-label="Adicionar à blacklist"
+                                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                                onClick={() => addToBlacklistMutation.mutate({ medicoId: medico.id, phone: medico.phone_e164, nome: medico.nome_completo })}
+                              >
+                                <Ban className="h-4 w-4" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>Adicionar à blacklist</TooltipContent>
+                          </Tooltip>
+                          <ChevronRight aria-hidden className="ml-1 h-4 w-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" />
+                        </div>
+                      </TooltipProvider>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>
       </div>
+
+      <FichaMedicoSheet
+        medico={ficha}
+        open={!!ficha}
+        onOpenChange={(v) => { if (!v) setFicha(null); }}
+        onEditar={(m) => { setFicha(null); void abrirEdicao(m); }}
+      />
 
       <MedicoDialog
         open={medicoDialogOpen}

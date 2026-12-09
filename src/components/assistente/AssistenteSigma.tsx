@@ -132,7 +132,7 @@ export function AssistenteSigma() {
     },
   });
   const navigate = useNavigate();
-  const { msgs, setMsgs, conversaId, setConversaId, aberto, setAberto, naoLida, setNaoLida, enviando, setEnviando, abertoRef } = useAssistente();
+  const { msgs, setMsgs, conversaId, setConversaId, aberto, setAberto, naoLida, setNaoLida, enviando, setEnviando, abertoRef, pedido, pedir } = useAssistente();
   const [texto, setTexto] = useState("");
   const fim = useRef<HTMLDivElement>(null);
   const campo = useRef<HTMLTextAreaElement>(null);
@@ -175,6 +175,16 @@ export function AssistenteSigma() {
       setEnviando(false);
     }
   }
+
+  // Pergunta mandada por outra tela (pedir): abre a janela e envia assim que não houver outra em andamento.
+  useEffect(() => {
+    if (!pedido || enviando) return;
+    const t = pedido;
+    pedir(null);
+    setAberto(true);
+    void enviar(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- enviar muda a cada render; o gatilho é só o pedido
+  }, [pedido, enviando]);
 
   async function confirmar(m: Msg) {
     muda(m.id, { decisao: { estado: "confirmando" } });

@@ -23,6 +23,9 @@ type Estado = {
   enviando: boolean; setEnviando: (v: boolean) => void;
   /** Lido no fim da resposta (que pode chegar depois de a pessoa minimizar ou trocar de tela). */
   abertoRef: MutableRefObject<boolean>;
+  /** Pergunta pronta que outra tela manda ao assistente (ex.: "Perguntar à IA" na ficha do médico, 09/12/2026).
+   *  O AssistenteSigma abre a janela, envia e limpa. */
+  pedido: string | null; pedir: (texto: string | null) => void;
 };
 
 const Ctx = createContext<Estado | null>(null);
@@ -34,6 +37,7 @@ export function AssistenteProvider({ children }: { children: ReactNode }) {
   const [aberto, setAberto] = useState(false);
   const [naoLida, setNaoLida] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [pedido, pedir] = useState<string | null>(null);
   const abertoRef = useRef(false);
   const dono = useRef<string | null>(null);
 
@@ -41,13 +45,13 @@ export function AssistenteProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const id = user?.id ?? null;
     if (dono.current !== null && dono.current !== id) {
-      setMsgs([]); setConversaId(null); setAberto(false); setNaoLida(false); setEnviando(false);
+      setMsgs([]); setConversaId(null); setAberto(false); setNaoLida(false); setEnviando(false); pedir(null);
     }
     dono.current = id;
   }, [user?.id]);
 
   return (
-    <Ctx.Provider value={{ msgs, setMsgs, conversaId, setConversaId, aberto, setAberto, naoLida, setNaoLida, enviando, setEnviando, abertoRef }}>
+    <Ctx.Provider value={{ msgs, setMsgs, conversaId, setConversaId, aberto, setAberto, naoLida, setNaoLida, enviando, setEnviando, abertoRef, pedido, pedir }}>
       {children}
     </Ctx.Provider>
   );

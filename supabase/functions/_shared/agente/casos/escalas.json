@@ -139,6 +139,17 @@
         "plantoes": "select count(*) from drescala_escala_v where data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%bra_o do norte%')",
         "descobertos": "select count(*) from drescala_escala_v where furo and data = '{amanha}' and local_id in (select id from drescala_locais where nome ilike '%bra_o do norte%')"
       }
+    },
+    {
+      "nome": "medicos_que_trabalharam_cepon",
+      "pergunta": "Quem do corpo clínico já trabalhou no CEPON? (pergunta do Raul, 09/12)",
+      "ferramenta": "escalas_medicos_do_hospital",
+      "argumentos": {
+        "hospital": "cepon"
+      },
+      "paridade": {
+        "medicos": "with u as (select min(id::text)::uuid id, lower(imm_unaccent(regexp_replace(btrim(coalesce(nome_completo,'')), '\\s+', ' ', 'g'))) k from medicos group by 2 having count(*) = 1 and lower(imm_unaccent(regexp_replace(btrim(coalesce(min(nome_completo),'')), '\\s+', ' ', 'g'))) <> ''), ch as (select id, k from u union select a.medico_id, a.nome from medico_escala_apelidos a join u on u.id = a.medico_id), p as (select lower(imm_unaccent(regexp_replace(btrim(coalesce(p.profissional_nome,'')), '\\s+', ' ', 'g'))) k from drescala_plantoes p join drescala_locais l on l.id = p.local_id where l.nome ilike '%cepon%' and not coalesce(p.furo, false) and p.data < '{hoje}' union all select lower(imm_unaccent(regexp_replace(btrim(coalesce(e.profissional_nome,'')), '\\s+', ' ', 'g'))) from escalas_integradas e where (coalesce(e.local_nome,'') || ' ' || coalesce(e.unidade,'')) ilike '%cepon%' and e.data_escala < '{hoje}') select count(distinct ch.id) from p join ch on ch.k = p.k"
+      }
     }
   ]
 }

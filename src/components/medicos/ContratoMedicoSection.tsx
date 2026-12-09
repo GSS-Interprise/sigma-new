@@ -1,6 +1,6 @@
 // Contrato do médico na aba "Na GSS" (Projeto Ramone 5, 05/12/2026). Pergunta: "qual é o contrato dele?".
 // Lê medico_documentos do tipo contrato_aditivo (os 140 que já estavam no Sigma, antes só na aba OLD para admin).
-// Os contratos do Drive da GSS entram aqui quando o acesso for liberado (subtarefa "Importar os contratos do Drive").
+// Os contratos, aditivos, distratos e avisos de rescisão do Drive da GSS foram importados em 09/12/2026 (tipo contrato_aditivo).
 // Ver: todos menos gestor de radiologia (07/12/2026, pode_ver_contrato_medico). Anexar: admin, gestor de captação e de contratos.
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,7 +84,7 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="flex items-center gap-2 text-sm font-semibold"><FileSignature className="h-4 w-4 text-muted-foreground" />Contrato</h3>
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><FileSignature className="h-4 w-4 text-muted-foreground" />Contratos, aditivos e rescisões</h3>
         {pode.data && (
           <>
             <input ref={input} type="file" accept=".pdf,.doc,.docx,image/*" className="hidden"
@@ -100,7 +100,7 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
         : q.error ? <p className="text-sm text-red-700">Não deu para carregar os contratos: {(q.error as Error).message}</p>
         : !q.data!.length ? (
           <p className="rounded-md border border-dashed px-3 py-3 text-sm text-muted-foreground">
-            Nenhum contrato no Sigma ainda. Os contratos do Drive da GSS entram aqui quando o acesso for liberado.
+            Nenhum contrato deste médico no Sigma. O Drive da GSS já foi importado (09/12/2026): se ele tem contrato, anexe aqui.
           </p>
         ) : (
           <ul className="divide-y rounded-md border">

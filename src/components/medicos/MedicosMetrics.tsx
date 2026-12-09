@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { Card } from "@/components/ui/card";
 import { 
   UserCheck, 
   UserX, 
@@ -150,32 +149,31 @@ export function MedicosMetrics({ medicos, onFilterClick, activeFilters }: Medico
     },
   ];
 
+  // 09/12/2026: cartões quietos (fundo neutro). Cor só no número que é pendência (sem contrato, doc. pendente, sem
+  // unidade): um destaque por significado. Clicar filtra a lista; o cartão ativo fica com a borda da marca.
+  const PENDENCIA = new Set(['sem_contrato', 'doc_pendente', 'sem_unidade']);
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
       {cards.map((card) => {
         const Icon = card.icon;
         const isActive = activeFilters.includes(card.id);
-        
+        const alerta = PENDENCIA.has(card.id) && card.value > 0;
         return (
-          <Card
+          <button
             key={card.id}
-            className={`p-4 cursor-pointer transition-all duration-200 hover:shadow-md border-2 ${
-              isActive 
-                ? `${card.activeBg} ${card.borderColor} ring-2 ring-offset-1`
-                : `${card.bgColor} border-transparent hover:${card.borderColor}`
-            }`}
+            type="button"
+            aria-pressed={isActive}
             onClick={() => onFilterClick(card.id)}
+            className={`flex min-w-0 items-start gap-3 rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              isActive ? 'border-primary bg-primary/5 ring-1 ring-primary' : ''
+            }`}
           >
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg ${card.bgColor}`}>
-                <Icon className={`h-5 w-5 ${card.color}`} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-2xl font-bold text-foreground">{card.value}</p>
-                <p className="text-xs text-muted-foreground truncate">{card.label}</p>
-              </div>
-            </div>
-          </Card>
+            <Icon aria-hidden className={`mt-1 h-4 w-4 shrink-0 ${alerta ? 'text-amber-600' : 'text-muted-foreground'}`} />
+            <span className="min-w-0">
+              <span className={`block text-2xl font-semibold tabular-nums leading-tight ${alerta ? 'text-amber-700' : 'text-foreground'}`}>{card.value}</span>
+              <span className="block text-xs leading-snug text-muted-foreground">{card.label}</span>
+            </span>
+          </button>
         );
       })}
     </div>
