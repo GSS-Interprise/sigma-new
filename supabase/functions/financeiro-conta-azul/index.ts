@@ -307,8 +307,8 @@ async function garantirFornecedor(svc: Svc, pagamentoId: string, criar: boolean,
  * prefeitura sem o campo de líquido liberou o pagamento pelo bruto, ~R$ 800 a mais). Chamado de novo quando
  * alguém aceita a nota.
  *
- * Valor diferente (o SEM NF entra pelo bruto do fechamento): segue SEM NF com o link da nota e o valor certo escrito
- * na observação, para quem ajustar à mão. A API do Conta Azul responde 200 ao PATCH de valor na parcela, mas não
+ * Valor diferente (o SEM NF entra pelo bruto do fechamento): segue SEM NF com o valor certo escrito na descrição,
+ * para quem ajustar à mão. A API do Conta Azul responde 200 ao PATCH de valor na parcela, mas não
  * muda o valor (testado em 02/12 no Fábio de Forquilhinha), então o Sigma não consegue corrigir sozinho.
  */
 async function atualizarLancamentoSemNf(svc: Svc, pagamentoId: string) {
@@ -344,15 +344,21 @@ async function atualizarLancamentoSemNf(svc: Svc, pagamentoId: string) {
         detalhe: `A descrição no Conta Azul já não diz SEM NF. Lançado por ${brl(Number(p.ca_valor))}: confira se é o líquido da nota.` }, null);
     }
     if (bloqueio) {
-      // segue SEM NF, mas a nota já fica à mão de quem abrir o lançamento
+      // Segue SEM NF, mas o aviso vai na DESCRIÇÃO: é o único campo da tela "Detalhes da despesa" que a API
+      // muda. As "Observações" dessa tela são do evento (só gravam na criação) e o campo "nota" da parcela não
+      // aparece ali e voltou vazio (Mavi, 08/12). O "SEM NF" continua no texto para a Thais não pagar.
+      const nf = `NF ${String(p.nf_numero || "S/N").trim()} RECEBIDA`;
+      const aviso = bloqueio.codigo === "valor_diferente" ? `${nf}, AJUSTAR VALOR P/ ${brl(liq)}` : `${nf}, CONFERIR NO SIGMA`;
+      const atual = String(parcela?.descricao || "");
+      const descBloqueada = `${atual.replace(/\s*-\s*NF .* RECEBIDA.*$/i, "").trim()} - ${aviso}`;
       const ajuste = bloqueio.codigo === "valor_diferente" ? `Ajustar o valor para ${brl(liq)} (líquido da nota) e a descrição para "${descricao}".` : "";
       const notaComAjuste = [nota, ajuste && !String(nota || "").includes(ajuste) ? ajuste : ""].filter(Boolean).join("\n") || null;
-      if (notaComAjuste !== (parcela?.nota ?? null)) {
-        await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH", body: JSON.stringify({ versao: parcela.versao, nota: notaComAjuste }) });
+      if (descBloqueada !== atual || notaComAjuste !== (parcela?.nota ?? null)) {
+        await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH", body: JSON.stringify({ versao: parcela.versao, descricao: descBloqueada, nota: notaComAjuste }) });
       }
       const detalhe = `Lançado SEM NF por ${brl(lancado)}. Segue SEM NF (não será pago) porque ${bloqueio.motivo}. ` +
         (bloqueio.codigo === "valor_diferente"
-          ? `Ajuste no Conta Azul o valor para ${brl(liq)} e a descrição para "${descricao}" (o link da nota já está na observação).`
+          ? `Ajuste no Conta Azul o valor para ${brl(liq)} e a descrição para "${descricao}" (o aviso já está na descrição do lançamento).`
           : "Aceite informando o líquido: se for igual ao lançado, o Sigma libera sozinho.");
       return await gravar({ chave: "conta_azul", ok: false, rotulo: "Lançamento no Conta Azul", detalhe }, detalhe.slice(0, 300));
     }
