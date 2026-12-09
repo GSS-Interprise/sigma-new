@@ -368,9 +368,31 @@ async function medicosDoHospital(ctx: Ctx, a: Record<string, unknown>): Promise<
   const busca = String(a.hospital ?? "").trim();
   if (semAcento(busca).length < 3) throw new ErroFerramenta("informe ao menos 3 letras do nome do hospital");
   const fonte = await frescor(ctx);
-  const { data, error } = await ctx.svc.rpc("medicos_do_hospital", { p_hospital: busca, p_limite: 500 });
+  const [{ data, error }, cnesR] = await Promise.all([
+    ctx.svc.rpc("medicos_do_hospital", { p_hospital: busca, p_limite: 500 }),
+    ctx.svc.rpc("medicos_vinculo_cnes", { p_hospital: busca, p_limite: 500 }),
+  ]);
   if (error) throw error;
+  if (cnesR.error) throw cnesR.error;
   const ls = (data || []) as LinhaHosp[];
+  // Vínculo no CNES (09/12/2026): onde o médico trabalha em qualquer lugar, não só pela GSS. Fica separado do plantão
+  // (não soma nos totais de plantão): vínculo no CNES não diz quando nem quantos plantões. A busca do CNES tolera a
+  // grafia sem "h" ("Bahia Sul Mulher" = "BAIA SUL MULHER" no CNES).
+  const cnesLs = (cnesR.data || []) as Array<{ medico_id: string; nome: string; estabelecimento: string; municipio: string; uf: string }>;
+  const cnesPorMedico = new Map<string, { nome: string; est: string[] }>();
+  for (const c of cnesLs) {
+    const m = cnesPorMedico.get(c.medico_id) || { nome: c.nome, est: [] };
+    m.est.push(`${c.estabelecimento} (${c.municipio}/${c.uf})`);
+    cnesPorMedico.set(c.medico_id, m);
+  }
+  const cnes = [...cnesPorMedico.entries()].sort((x, y) => x[1].nome.localeCompare(y[1].nome, "pt-BR") || x[0].localeCompare(y[0]));
+  const estabCnes = [...new Set(cnesLs.map((c) => `${c.estabelecimento} (${c.municipio}/${c.uf})`))].sort();
+  const blocoCnes = cnes.length
+    ? `\n\nNo CNES, ${cnes.length} ${cnes.length === 1 ? "médico do corpo clínico tem" : "médicos do corpo clínico têm"} vínculo com ${estabCnes.join(", ")} (trabalham lá, não necessariamente pela GSS; última consulta do CNES de cada médico):\n` +
+      cnes.slice(0, MAX_MEDICOS_LISTA).map(([, m]) => `- ${m.nome}${estabCnes.length > 1 ? ` (${[...new Set(m.est)].join("; ")})` : ""}`).join("\n") +
+      (cnes.length > MAX_MEDICOS_LISTA ? `\n- e mais ${cnes.length - MAX_MEDICOS_LISTA} médicos` : "")
+    : "";
+  const dadosCnes = { estabelecimentos: estabCnes, medicos: cnes.map(([id]) => id) };
   const hospitais = [...new Set(ls.map((l) => l.hospital))].sort();
   // Um médico pode ter trabalhado em mais de um hospital que casa com a busca ("gaspar" = hospital e policlínica).
   const porMedico = new Map<string, { nome: string; plantoes: number; primeiro: string; ultimo: string; hosp: string[] }>();
@@ -384,18 +406,18 @@ async function medicosDoHospital(ctx: Ctx, a: Record<string, unknown>): Promise<
   }
   const medicos = [...porMedico.entries()]
     .sort((x, y) => (y[1].ultimo.localeCompare(x[1].ultimo)) || (y[1].plantoes - x[1].plantoes) || x[0].localeCompare(y[0]));
-  const totais = { medicos: medicos.length, plantoes: medicos.reduce((s, [, m]) => s + m.plantoes, 0), hospitais: hospitais.length };
+  const totais = { medicos: medicos.length, plantoes: medicos.reduce((s, [, m]) => s + m.plantoes, 0), hospitais: hospitais.length, medicos_cnes: cnes.length };
   if (!medicos.length) {
-    const texto = `Nenhum médico do corpo clínico tem plantão registrado num hospital que case com "${busca}". As escalas no Sigma vão até abr/2026 (fonte antiga) e desde nov/2026 (Dr. Escala); hospital fora delas não aparece.`;
-    return { resumo: texto, dados: { busca, medicos: [] }, totais, fonte };
+    const texto = `Nenhum médico do corpo clínico tem plantão pela GSS num hospital que case com "${busca}" (escalas no Sigma: até abr/2026 e desde nov/2026).`;
+    return { resumo: texto, corpo: blocoCnes || "\nNo CNES também não há vínculo de médico do corpo clínico com esse nome.", dados: { busca, medicos: [], cnes: dadosCnes }, totais, fonte };
   }
   const linhas = medicos.slice(0, MAX_MEDICOS_LISTA).map(([, m]) =>
     `- ${m.nome}: ${m.plantoes} ${m.plantoes === 1 ? "plantão" : "plantões"}, de ${dataBR(m.primeiro)} a ${dataBR(m.ultimo)}${hospitais.length > 1 ? ` (${[...new Set(m.hosp)].join("; ")})` : ""}`);
   const resto = medicos.length > MAX_MEDICOS_LISTA ? `\n- e mais ${medicos.length - MAX_MEDICOS_LISTA} médicos` : "";
   return {
     resumo: `${totais.medicos} ${totais.medicos === 1 ? "médico do corpo clínico já trabalhou" : "médicos do corpo clínico já trabalharam"} em ${hospitais.join(", ")}: ${totais.plantoes} plantões ao todo, do mais recente ao mais antigo.`,
-    corpo: "\n" + linhas.join("\n") + resto,
-    dados: { busca, hospitais, medicos: medicos.map(([id, m]) => [id, m.plantoes, m.primeiro, m.ultimo]) },
+    corpo: "\n" + linhas.join("\n") + resto + blocoCnes,
+    dados: { busca, hospitais, medicos: medicos.map(([id, m]) => [id, m.plantoes, m.primeiro, m.ultimo]), cnes: dadosCnes },
     totais,
     fonte,
   };
@@ -404,7 +426,7 @@ async function medicosDoHospital(ctx: Ctx, a: Record<string, unknown>): Promise<
 export const escalas: Dominio = {
   id: "escalas",
   titulo: "Escalas e plantões (Dr. Escala)",
-  versao: "1.5.0",
+  versao: "1.6.0",
   status: "ativo",
   resumo: "plantões dos hospitais que a GSS escala, plantões descobertos (furos), quem está de plantão e a agenda de um médico.",
   frescor,
@@ -424,7 +446,7 @@ export const escalas: Dominio = {
       { pergunta: "Quais plantões estão descobertos", ferramenta: "plantoes_descobertos", observacao: "padrão de hoje a 7 dias; até 62 dias" },
       { pergunta: "Quem está de plantão agora / num horário", ferramenta: "quem_esta_escalado", observacao: "sem 'profissional'" },
       { pergunta: "Quais plantões o médico X tem", ferramenta: "quem_esta_escalado", observacao: "com 'profissional' (nome ou CRM)" },
-      { pergunta: "Quem do corpo clínico já trabalhou / fez plantão no hospital X", ferramenta: "escalas_medicos_do_hospital", observacao: "histórico inteiro (escalas antigas até abr/2026 e Dr. Escala desde nov/2026)" },
+      { pergunta: "Quem do corpo clínico já trabalhou / fez plantão no hospital X", ferramenta: "escalas_medicos_do_hospital", observacao: "plantões pela GSS (escalas até abr/2026 e Dr. Escala desde nov/2026) e, à parte, vínculo no CNES (onde o médico trabalha em qualquer lugar)" },
       { pergunta: "Imagem / foto / print da escala do hospital X no mês Y (para mandar no WhatsApp)", ferramenta: "escalas_imagem", observacao: "um hospital por vez; setor opcional; até 6 setores numa imagem" },
     ],
     regras: [
@@ -505,7 +527,7 @@ export const escalas: Dominio = {
     {
       nome: "escalas_medicos_do_hospital",
       titulo: "Quem já trabalhou num hospital",
-      descricao: "Médicos do corpo clínico da GSS que já fizeram plantão num hospital, com quantos plantões e o primeiro e o último. Usa o histórico inteiro das escalas no Sigma (escalas antigas até abr/2026 e Dr. Escala desde nov/2026). Aceita parte do nome ou cidade do hospital.",
+      descricao: "Médicos do corpo clínico da GSS que já fizeram plantão num hospital, com quantos plantões e o primeiro e o último. Usa o histórico inteiro das escalas no Sigma (escalas antigas até abr/2026 e Dr. Escala desde nov/2026) e, à parte, quem tem vínculo com o estabelecimento no CNES (trabalha lá, não necessariamente pela GSS). Aceita parte do nome ou cidade do hospital; a busca no CNES tolera grafia sem h (Bahia/Baia).",
       inputSchema: {
         type: "object",
         properties: { hospital: { type: "string", description: "Nome, parte do nome ou cidade do hospital" } },

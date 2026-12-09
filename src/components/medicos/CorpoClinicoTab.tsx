@@ -254,13 +254,22 @@ export function CorpoClinicoTab() {
     queryKey: ['medicos-do-hospital', hospitalBusca],
     enabled: hospitalBusca.length >= 3,
     queryFn: async () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- RPC nova fora dos tipos gerados
-      const { data, error } = await (supabase as any).rpc('medicos_do_hospital', { p_hospital: hospitalBusca, p_limite: 500 });
-      if (error) throw error;
-      const ids = new Set<string>();
+      // Duas fontes: plantão pela GSS (escalas) e vínculo no CNES (onde o médico trabalha em qualquer lugar). O CNES
+      // pegou o "Bahia Sul Mulher", que não está em nenhuma escala (lá é grafado "BAIA SUL MULHER"; a RPC tolera o h).
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- RPCs novas fora dos tipos gerados
+      const sb = supabase as any;
+      const [esc, cnes] = await Promise.all([
+        sb.rpc('medicos_do_hospital', { p_hospital: hospitalBusca, p_limite: 500 }),
+        sb.rpc('medicos_vinculo_cnes', { p_hospital: hospitalBusca, p_limite: 500 }),
+      ]);
+      if (esc.error) throw esc.error;
+      if (cnes.error) throw cnes.error;
+      const plantao = new Set<string>();
+      const vinculo = new Set<string>();
       const hospitais = new Set<string>();
-      for (const l of (data ?? []) as Array<{ medico_id: string; hospital: string }>) { ids.add(l.medico_id); hospitais.add(l.hospital); }
-      return { ids, hospitais: [...hospitais].sort() };
+      for (const l of (esc.data ?? []) as Array<{ medico_id: string; hospital: string }>) { plantao.add(l.medico_id); hospitais.add(l.hospital); }
+      for (const l of (cnes.data ?? []) as Array<{ medico_id: string; estabelecimento: string }>) { vinculo.add(l.medico_id); hospitais.add(l.estabelecimento); }
+      return { ids: new Set([...plantao, ...vinculo]), plantao: plantao.size, cnes: vinculo.size, hospitais: [...hospitais].sort() };
     },
     staleTime: 5 * 60_000,
   });
@@ -541,11 +550,12 @@ export function CorpoClinicoTab() {
           )}
           {hospitalBusca.length >= 3 && (
             <p className="min-w-0 text-sm text-muted-foreground" aria-live="polite">
-              {trabalhouEm.isFetching ? <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Procurando nas escalas…</span>
+              {trabalhouEm.isFetching ? <span className="inline-flex items-center gap-1.5"><Loader2 className="h-3.5 w-3.5 animate-spin" />Procurando nas escalas e no CNES…</span>
                 : trabalhouEm.error ? <span className="text-red-700">Não deu para buscar: {(trabalhouEm.error as Error).message}</span>
-                : trabalhouEm.data && trabalhouEm.data.hospitais.length === 0 ? `Nenhum médico com plantão em "${hospitalBusca}" nas escalas do Sigma.`
+                : trabalhouEm.data && trabalhouEm.data.ids.size === 0 ? `Ninguém com plantão nem vínculo no CNES em "${hospitalBusca}".`
                 : trabalhouEm.data ? <span className="line-clamp-1" title={trabalhouEm.data.hospitais.join(", ")}>
-                    {trabalhouEm.data.ids.size} {trabalhouEm.data.ids.size === 1 ? "médico já trabalhou" : "médicos já trabalharam"} em {trabalhouEm.data.hospitais.join(", ")}
+                    {trabalhouEm.data.ids.size} em {trabalhouEm.data.hospitais.join(", ")}
+                    {" · "}{trabalhouEm.data.plantao} com plantão pela GSS, {trabalhouEm.data.cnes} com vínculo no CNES
                   </span> : null}
             </p>
           )}
