@@ -35,7 +35,7 @@ const COLUNAS: { id: Coluna; titulo: string; sub: string; icone: typeof Bot; cor
   { id: "ia", titulo: "IA atendendo", sub: "A IA está conversando", icone: Bot, cor: "border-t-sky-500" },
   // Raul (02/12): "qual a diferença?". Quente = quer a vaga e ninguém assumiu (prioridade); Esperando = escreveu outra
   // coisa (dúvida, pergunta) e ninguém respondeu. Recusa e resposta automática não ficam em nenhuma das duas.
-  { id: "quente", titulo: "Lead quente", sub: "Quer a vaga e ninguém assumiu", icone: Flame, cor: "border-t-red-500" },
+  { id: "quente", titulo: "Lead quente", sub: "Quer a vaga e espera a nossa resposta", icone: Flame, cor: "border-t-red-500" },
   { id: "esperando", titulo: "Esperando a equipe", sub: "Perguntou algo e ninguém respondeu", icone: MessageCircle, cor: "border-t-amber-500" },
   { id: "contato", titulo: "Em contato", sub: "Última mensagem foi nossa, ou a IA encerrou", icone: UserCheck, cor: "border-t-emerald-600" },
 ];
@@ -88,7 +88,11 @@ function useEntendimentos(ids: string[]) {
 // Ramone (02/12): toda prospecção precisa de campanha. Médico do quadro não entra em campanha (conversa normal).
 // A Zenvia não tem campanha no Sigma: a marca só aparece nos números do Sigma; o filtro mostra os dois.
 const semCampanha = (c: Conversa) => !c.campanha && c.assumido_por !== "Médico do quadro";
-const quente = (c: Conversa) => !c.assumido_por && (c.etapa_lead === "quente" || c.resultado === "interessado");
+// Quente = interessado ESPERANDO a nossa resposta e sem dono (09/12, Raul: "não podem ter 225 leads quentes"). Antes contava
+// todo "interessado" de 14 dias sem "assumir", e 200 deles a equipe já tinha respondido (quase todos "Tenho interesse" da
+// Zenvia). Respondido, ele volta para a coluna do andamento.
+const quente = (c: Conversa) =>
+  !c.assumido_por && !!c.esperando_desde && (c.etapa_lead === "quente" || c.resultado === "interessado");
 const colunaDe = (c: Conversa): Coluna => (quente(c) ? "quente" : c.ia_atuando ? "ia" : c.esperando_desde ? "esperando" : "contato");
 
 function usePainel() {
@@ -177,7 +181,7 @@ export default function PainelConversas() {
 
   // Heron (01/12): "se o Danilo demorar 6 h, tem que aparecer". Por pessoa: conversas que passaram da meta do contato
   // esperando por ela, e a espera mais longa. Só gente (Zenvia, "Sem dono" e situações como "Médico do quadro" ficam fora;
-  // lead sem dono já aparece em "Lead quente sem dono").
+  // lead sem dono já aparece em "Quente esperando resposta").
   const devendo = useMemo(() => {
     const m = new Map<string, { qtd: number; maior: number }>();
     for (const c of todas) {
@@ -195,7 +199,7 @@ export default function PainelConversas() {
   const kpis = [
     { rotulo: "Urgentes", valor: todas.filter(urgente).length, cor: "text-red-700", filtro: "urgentes" as Filtro },
     { rotulo: "Esperando resposta", valor: todas.filter((c) => c.esperando_desde).length, cor: "text-amber-700", filtro: "esperando" as Filtro },
-    { rotulo: "Lead quente sem dono", valor: todas.filter(quente).length, cor: "text-foreground", filtro: null },
+    { rotulo: "Quente esperando resposta", valor: todas.filter(quente).length, cor: "text-foreground", filtro: null },
     { rotulo: "Fechados em 30 dias", valor: fechados.data ?? null, cor: "text-emerald-700", filtro: null },
   ];
 

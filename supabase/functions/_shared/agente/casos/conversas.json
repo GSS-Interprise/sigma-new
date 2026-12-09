@@ -65,8 +65,8 @@
       },
       "texto_ao_vivo": true,
       "paridade": {
-        "lead_quente": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)",
-        "esperando": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and not (b.assumido_por is null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)) and b.esperando_desde is not null and b.esperando_desde > now() - make_interval(mins => b.meta_min * 6)"
+        "lead_quente": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and b.esperando_desde is not null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and b.assumido_por is null and b.esperando_desde is not null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)",
+        "esperando": "select count(*) from conversas_painel_base(14) b where (not b.ia_atuando or (b.assumido_por is null and b.esperando_desde is not null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false))) and not (b.assumido_por is null and b.esperando_desde is not null and coalesce(b.etapa_lead = 'quente' or b.resultado = 'interessado', false)) and b.esperando_desde is not null and b.esperando_desde > now() - make_interval(mins => b.meta_min * 6)"
       }
     },
     {

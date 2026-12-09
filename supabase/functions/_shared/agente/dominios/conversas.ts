@@ -368,7 +368,7 @@ async function porNumero(ctx: Ctx, a: Record<string, unknown>): Promise<Resultad
 
 // ---- pendentes: a lista do status no formato do Heron (01/12/2026, T1 de docs/arquitetura/responder-pelo-claude.md) ----
 // Fonte: conversas_painel_base, a mesma do Painel de conversas (prospecção pelo Sigma e pela Zenvia). Mesmas regras da
-// tela: urgente = espera passou de 6x a meta do contato; lead quente = interesse sem ninguém assumido; conversa com a
+// tela: urgente = espera passou de 6x a meta do contato; lead quente = interesse esperando a nossa resposta, sem ninguém assumido; conversa com a
 // IA da campanha atuando não é pendência da equipe. Hora absoluta no texto (o hash não muda entre chamadas).
 
 export type LinhaPainel = {
@@ -382,7 +382,8 @@ export type Grupo = "urgentes" | "lead_quente" | "esperando";
 
 /** Grupo da conversa pendente (null = não é pendência: IA atendendo ou a última mensagem foi nossa). */
 export function grupoPendente(l: LinhaPainel, agora: Date): Grupo | null {
-  const quente = !l.assumido_por && (l.etapa_lead === "quente" || l.resultado === "interessado");
+  // Quente só enquanto espera a nossa resposta (09/12): respondido, sai da pendência (mesma regra do Painel de conversas).
+  const quente = !l.assumido_por && !!l.esperando_desde && (l.etapa_lead === "quente" || l.resultado === "interessado");
   if (l.ia_atuando && !quente) return null;
   if (quente) return "lead_quente";
   if (!l.esperando_desde) return null;
