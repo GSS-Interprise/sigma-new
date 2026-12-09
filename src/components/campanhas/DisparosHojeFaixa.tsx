@@ -16,6 +16,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 // média dos dias úteis dos últimos 7 em que ela disparou; a Zenvia sai em lote, então entra inteira, sem projeção.
 // A fila (dias úteis) continua só a das campanhas do Sigma, que é a única que o Sigma conhece. Fora da linha "Hoje":
 // em 1024 px ela empurrava o "fecha perto de" para fora.
+// À mão (09/12, Vinicius e Ramone): a equipe também dispara pelo app do WhatsApp nos números oficiais de prospecção.
+// Conta a conversa em que a 1ª mensagem do dia é nossa e sem campanha (RPC disparos_manuais_dia). Entra no "Hoje", na
+// estimativa (média dos dias úteis, como a Zenvia), na barra violeta e na lista como "À mão · <pessoa>".
 
 type Painel = {
   hoje: number;
@@ -23,10 +26,12 @@ type Painel = {
   fila: number;
   ultimo_envio: string | null;
   // medicos = 1º contato enviado (o mesmo número do BI e do Claude dos sócios); falharam = não chegou (18/11).
-  serie: { dia: string; medicos: number; falharam?: number; zenvia?: number }[];
+  serie: { dia: string; medicos: number; falharam?: number; zenvia?: number; manual?: number }[];
   campanhas: { id: string; campanha: string; hoje: number; estimativa: number; fila: number }[];
   zenvia_hoje?: number;
   zenvia_campanhas?: { id: string; campanha: string; hoje: number; dias7: number }[];
+  manual_hoje?: number;
+  manual_pessoas?: { rotulo: string; hoje: number }[];
 };
 
 /** Mesma consulta (e mesmo cache) para a faixa geral e para a linha de cada campanha. */
@@ -88,28 +93,35 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
   const zenHoje = data.zenvia_hoje ?? 0;
   const diasZen = data.serie.filter((d) => (d.zenvia ?? 0) > 0 && ![0, 6].includes(new Date(`${d.dia}T12:00:00`).getDay()));
   const estZen = diasZen.length ? Math.round(diasZen.reduce((s, d) => s + (d.zenvia ?? 0), 0) / diasZen.length) : 0;
-  const est = estSigma + estZen;
-  const hoje = data.hoje + zenHoje;
+  const manHoje = data.manual_hoje ?? 0;
+  const diasMan = data.serie.filter((d) => (d.manual ?? 0) > 0 && ![0, 6].includes(new Date(`${d.dia}T12:00:00`).getDay()));
+  const estMan = diasMan.length ? Math.round(diasMan.reduce((s, d) => s + (d.manual ?? 0), 0) / diasMan.length) : 0;
+  const est = estSigma + estZen + estMan;
+  const hoje = data.hoje + zenHoje + manHoje;
   const pct = est > 0 ? Math.min(100, Math.round((hoje / est) * 100)) : 0;
   const diasFila = estSigma > 0 ? Math.ceil(data.fila / estSigma) : null;
-  const maxSerie = Math.max(1, est, ...data.serie.map((d) => d.medicos + (d.zenvia ?? 0)));
+  const maxSerie = Math.max(1, est, ...data.serie.map((d) => d.medicos + (d.zenvia ?? 0) + (d.manual ?? 0)));
   const temZenvia = data.serie.some((d) => (d.zenvia ?? 0) > 0);
+  const temManual = data.serie.some((d) => (d.manual ?? 0) > 0);
   // Lista "Hoje por campanha": as do Sigma e, depois, as da Zenvia que dispararam hoje (sem estimativa: é fora do Sigma).
   const linhas = [
     ...data.campanhas.map((c) => ({ chave: c.id, nome: c.campanha, hoje: c.hoje, est: c.estimativa as number | null })),
     ...(data.zenvia_campanhas ?? []).filter((z) => z.hoje > 0).map((z) => ({ chave: z.id, nome: z.campanha, hoje: z.hoje, est: null })),
+    ...(data.manual_pessoas ?? []).map((m) => ({ chave: `mao-${m.rotulo}`, nome: `À mão · ${m.rotulo}`, hoje: m.hoje, est: null })),
   ].sort((a, b) => b.hoje - a.hoje || (b.est ?? 0) - (a.est ?? 0)); // quem mais disparou hoje primeiro (só 3 cabem)
   const silencio = silencioMin(data.ultimo_envio);
   const projSigma = projecaoDia(data.hoje, estSigma);
-  const projecao = projSigma === null ? null : projSigma + zenHoje;
-  const detalhe = zenHoje || estZen ? `Sigma ${fmt(data.hoje)} + Zenvia ${fmt(zenHoje)} hoje; estimativa Sigma ~${fmt(estSigma)} + Zenvia ~${fmt(estZen)}` : undefined;
+  const projecao = projSigma === null ? null : projSigma + zenHoje + manHoje;
+  const detalhe = zenHoje || estZen || manHoje || estMan
+    ? `Sigma ${fmt(data.hoje)} + Zenvia ${fmt(zenHoje)} + à mão ${fmt(manHoje)} hoje; estimativa Sigma ~${fmt(estSigma)} + Zenvia ~${fmt(estZen)} + à mão ~${fmt(estMan)}`
+    : undefined;
 
   return (
     <button
       type="button"
       onClick={() => navigate("/prospeccao")}
       className={`group grid h-auto w-full grid-cols-1 items-center gap-4 rounded-xl border bg-card px-5 py-4 text-left shadow-sm transition-colors hover:border-primary/40 lg:h-[112px] lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto] lg:gap-6 lg:py-0 ${className}`}
-      aria-label={`Estimativa de ${est} disparos por dia; ${hoje} hoje${zenHoje ? `, ${zenHoje} pela Zenvia` : ""}. Abrir campanhas.`}
+      aria-label={`Estimativa de ${est} disparos por dia; ${hoje} hoje${zenHoje ? `, ${zenHoje} pela Zenvia` : ""}${manHoje ? `, ${manHoje} à mão` : ""}. Abrir campanhas.`}
     >
       {/* 1. A estimativa por dia e o andamento de hoje contra ela */}
       <div className="min-w-0">
@@ -154,8 +166,11 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
           {temZenvia && (
             <span className="flex items-center gap-1 font-normal"><span className="h-2 w-2 rounded-sm bg-cyan-500" aria-hidden />Zenvia</span>
           )}
+          {temManual && (
+            <span className="flex items-center gap-1 font-normal"><span className="h-2 w-2 rounded-sm bg-violet-500" aria-hidden />À mão</span>
+          )}
         </p>
-        <div className="relative mt-1.5 flex h-12 items-end gap-1.5" role="img" aria-label={data.serie.map((d) => `${d.dia}: ${d.medicos}${d.zenvia ? ` + ${d.zenvia} Zenvia` : ""}`).join(", ")}>
+        <div className="relative mt-1.5 flex h-12 items-end gap-1.5" role="img" aria-label={data.serie.map((d) => `${d.dia}: ${d.medicos}${d.zenvia ? ` + ${d.zenvia} Zenvia` : ""}${d.manual ? ` + ${d.manual} à mão` : ""}`).join(", ")}>
           {est > 0 && (
             <div
               className="pointer-events-none absolute inset-x-0 border-t border-dashed border-muted-foreground/40"
@@ -167,10 +182,16 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
             const hoje = i === data.serie.length - 1;
             const dt = new Date(`${d.dia}T12:00:00`);
             return (
-              <div key={d.dia} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-0.5" title={`${DIA[dt.getDay()]} ${dt.getDate()}: ${fmt(d.medicos)} disparos${d.falharam ? ` (+${fmt(d.falharam)} não entregues)` : ""}${d.zenvia ? ` · Zenvia ${fmt(d.zenvia)}` : ""}`}>
+              <div key={d.dia} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-0.5" title={`${DIA[dt.getDay()]} ${dt.getDate()}: ${fmt(d.medicos)} disparos${d.falharam ? ` (+${fmt(d.falharam)} não entregues)` : ""}${d.zenvia ? ` · Zenvia ${fmt(d.zenvia)}` : ""}${d.manual ? ` · à mão ${fmt(d.manual)}` : ""}`}>
+                {(d.manual ?? 0) > 0 && (
+                  <div
+                    className={`w-full max-w-[18px] rounded-t ${hoje ? "bg-violet-500" : "bg-violet-500/40"}`}
+                    style={{ height: `${Math.max(3, Math.round(((d.manual ?? 0) / maxSerie) * 34))}px` }}
+                  />
+                )}
                 {(d.zenvia ?? 0) > 0 && (
                   <div
-                    className={`w-full max-w-[18px] rounded-t ${hoje ? "bg-cyan-500" : "bg-cyan-500/40"}`}
+                    className={`w-full max-w-[18px] ${(d.manual ?? 0) > 0 ? "" : "rounded-t"} ${hoje ? "bg-cyan-500" : "bg-cyan-500/40"}`}
                     style={{ height: `${Math.max(3, Math.round(((d.zenvia ?? 0) / maxSerie) * 34))}px` }}
                   />
                 )}
@@ -189,7 +210,7 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
 
       {/* 3. Cada campanha ativa: hoje / estimativa do dia */}
       <div className="min-w-0">
-        <p className="text-xs font-medium text-muted-foreground">Hoje por campanha</p>
+        <p className="text-xs font-medium text-muted-foreground">Hoje por campanha e pessoa</p>
         {linhas.length === 0 ? (
           <p className="mt-1.5 text-sm text-muted-foreground">Nenhuma campanha ativa.</p>
         ) : (
@@ -204,7 +225,7 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
               </li>
             ))}
             {linhas.length > 3 && (
-              <li className="text-xs text-muted-foreground">+{linhas.length - 3} campanhas</li>
+              <li className="text-xs text-muted-foreground">+{linhas.length - 3} linhas</li>
             )}
           </ul>
         )}

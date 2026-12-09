@@ -175,7 +175,11 @@ async function avisarMedico(admin: any, campanhaLeadId: string, texto: string, f
       out.push({ para: d.nome, wamid: await enviar(sender, d.fone, tipo.modelo, [nome, esp, String(cl.campanha?.nome || "").trim(), trecho], String(cl.conversa_id || "")) });
     } catch (e) { out.push({ para: d.nome, erro: String((e as Error).message).slice(0, 200) }); }
   }
-  await admin.from("campanha_leads").update({ metadados: { ...(cl.metadados || {}), [tipo.marca]: new Date().toISOString() } }).eq("id", cl.id);
+  // Só marca como avisado se algum aviso saiu (09/12): com a marca gravada após falha, o lead quente nunca era avisado
+  // de novo e ficava sem dono.
+  if (out.some((o) => "wamid" in o && o.wamid)) {
+    await admin.from("campanha_leads").update({ metadados: { ...(cl.metadados || {}), [tipo.marca]: new Date().toISOString() } }).eq("id", cl.id);
+  }
   return { enviados: out };
 }
 

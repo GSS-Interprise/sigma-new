@@ -110,6 +110,18 @@ serve(async (req) => {
       }
     }
 
+    // Sem o número exato (WhatsApp manda alguns celulares sem o 9º dígito), o lead da própria conversa vem antes do
+    // atalho dos 8 últimos dígitos: esse atalho pegava o 1º lead de vários com o mesmo final (09/12, 9 conversas).
+    if (!lead && conversationIdRecebido) {
+      const { data: conv } = await supabase.from("sigzap_conversations").select("lead_id").eq("id", conversationIdRecebido).maybeSingle();
+      if (conv?.lead_id) {
+        const { data } = await supabase.from("leads")
+          .select("id, nome, phone_e164, especialidade, uf, cidade")
+          .eq("id", conv.lead_id).is("merged_into_id", null).maybeSingle();
+        if (data) lead = data;
+      }
+    }
+
     if (!lead) {
       const last8 = phoneDigits.slice(-8);
       const { data } = await supabase.from("leads")
