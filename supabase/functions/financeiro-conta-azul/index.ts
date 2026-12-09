@@ -343,6 +343,22 @@ async function atualizarLancamentoSemNf(svc: Svc, pagamentoId: string) {
       return await gravar({ chave: "conta_azul", ok: null, rotulo: "Lançamento no Conta Azul",
         detalhe: `A descrição no Conta Azul já não diz SEM NF. Lançado por ${brl(Number(p.ca_valor))}: confira se é o líquido da nota.` }, null);
     }
+    // Líquido menor que o lançado (o SEM NF entra pelo bruto do fechamento e a nota vem com retenções): o Sigma
+    // ajusta o valor e libera. O campo é `composicao_valor`: `valor_composicao` e `valor` a API aceita com 200 e
+    // ignora (por isso o teste de 02/12 "não mudou"). O rateio do evento acompanha. Nota MAIOR que o lançado
+    // continua bloqueada: pagar acima do fechamento é decisão de pessoa.
+    if (bloqueio?.codigo === "valor_diferente" && liq != null && lancado != null && liq > 0 && liq < lancado) {
+      const novo = await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH",
+        body: JSON.stringify({ versao: parcela.versao, composicao_valor: { valor_bruto: liq, valor_liquido: liq } }) });
+      const conferido = await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`);
+      const valorCa = Number(conferido?.valor_composicao?.valor_liquido ?? conferido?.composicao_valor?.valor_liquido);
+      if (Math.abs(valorCa - liq) > 0.01) throw new Error(`o Conta Azul não aceitou o valor novo (ficou ${brl(valorCa)})`);
+      await svc.from("financeiro_pagamentos").update({ ca_valor: liq }).eq("id", p.id);
+      await ca(svc, `/v1/financeiro/parcelas/${p.ca_parcela_id}`, { method: "PATCH",
+        body: JSON.stringify({ versao: conferido.versao ?? novo?.versao, descricao, nota }) });
+      return await gravar({ chave: "conta_azul", ok: true, rotulo: "Lançamento no Conta Azul",
+        detalhe: `Valor ajustado de ${brl(lancado)} para ${brl(liq)} (líquido da nota) e descrição de SEM NF para "${descricao}".` }, null);
+    }
     if (bloqueio) {
       // Segue SEM NF, mas o aviso vai na DESCRIÇÃO: é o único campo da tela "Detalhes da despesa" que a API
       // muda. As "Observações" dessa tela são do evento (só gravam na criação) e o campo "nota" da parcela não
