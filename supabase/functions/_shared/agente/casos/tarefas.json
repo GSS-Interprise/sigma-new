@@ -8,14 +8,17 @@
       "ferramenta": "tarefas_minhas",
       "argumentos": {},
       "paridade": {
-        "abertas": "select count(*) from worklist_tarefas where modulo = 'demandas' and deleted_at is null and status <> 'concluida' and responsavel_id = (select user_id from mcp_tokens where nome = 'bateria-consistencia' and revogado_em is null order by criado_em desc limit 1)"
+        "abertas": "select count(*) from worklist_tarefas where modulo = 'demandas' and deleted_at is null and status <> 'concluida' and responsavel_id = (select user_id from mcp_tokens where nome = 'bateria-consistencia' and revogado_em is null order by criado_em desc limit 1)",
+        "para_outros": "select count(*) from worklist_tarefas where modulo = 'demandas' and escopo = 'pessoal' and deleted_at is null and status <> 'concluida' and created_by = (select user_id from mcp_tokens where nome = 'bateria-consistencia' and revogado_em is null order by criado_em desc limit 1) and responsavel_id <> (select user_id from mcp_tokens where nome = 'bateria-consistencia' and revogado_em is null order by criado_em desc limit 1)"
       }
     },
     {
       "nome": "guia",
       "pergunta": "Guia do domínio tarefas.",
       "ferramenta": "sigma_guia",
-      "argumentos": { "dominio": "tarefas" }
+      "argumentos": {
+        "dominio": "tarefas"
+      }
     }
   ]
 }
