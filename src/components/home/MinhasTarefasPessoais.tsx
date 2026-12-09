@@ -67,6 +67,10 @@ function quemBate(equipe: Membro[], termo: string, euId?: string): Membro[] {
 const tirarMencao = (texto: string, nome: string) =>
   texto.replace(new RegExp(`@${nome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "giu"), " ").replace(/\s+/g, " ").trim();
 
+// O campo de data do navegador dispara onChange a cada dígito do ano: digitar "2026" passa por 0002, 0020, 0202.
+// Salvar no meio grava o ano 0006 e a tarefa aparece "Há 43829 dias" (caso da Ramone, 09/12). Só aceita ano de 4 dígitos >= 2000.
+const dataCompleta = (v: string) => Number(v.slice(0, 4)) >= 2000;
+
 function prazo(t: Pessoal): { texto: string; atrasada: boolean } {
   if (!t.data_limite) return { texto: "Sem data", atrasada: false };
   const d = parseLocalDate(t.data_limite) ?? new Date(t.data_limite);
@@ -290,7 +294,10 @@ export function MinhasTarefasPessoais() {
   const lista = todas ? tarefas : tarefas.slice(0, VISIVEIS);
   const podeCriar = titulo.trim().length >= 2 && !criar.isPending;
   // Com data, a hora já vem 09:00 (o aviso do prazo); dá para mudar ou apagar.
-  const mudarData = (v: string) => { setData(v); if (!v && repete === "nao") setHora(""); else if (v && !hora) setHora("09:00"); };
+  const mudarData = (v: string) => {
+    if (v && !dataCompleta(v)) return;
+    setData(v); if (!v && repete === "nao") setHora(""); else if (v && !hora) setHora("09:00");
+  };
 
   return (
     <section className="flex min-h-0 flex-col rounded-xl border bg-card">
@@ -436,7 +443,11 @@ export function MinhasTarefasPessoais() {
                   title="Mudar a data">
                   {p.texto}
                   <input type="date" value={t.data_limite ?? ""} aria-label={`Data de ${t.titulo}`} disabled={!minha}
-                    onChange={(e) => alterar.mutate({ id: t.id, patch: e.target.value ? { data_limite: e.target.value } : { data_limite: null, data_limite_hora: null } })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v && !dataCompleta(v)) return;
+                      alterar.mutate({ id: t.id, patch: v ? { data_limite: v } : { data_limite: null, data_limite_hora: null } });
+                    }}
                     className="absolute inset-0 cursor-pointer opacity-0" />
                 </label>
                 <button type="button" onClick={() => setAberta(expandida ? null : t.id)} aria-expanded={expandida}
