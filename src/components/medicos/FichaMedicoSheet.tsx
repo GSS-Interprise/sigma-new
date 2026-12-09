@@ -21,6 +21,7 @@ import { formatPhoneForDisplay } from "@/lib/phoneUtils";
 import { useAssistenteLiberado } from "@/hooks/useAssistenteLiberado";
 import { useAssistente } from "@/components/assistente/AssistenteContext";
 import { HistoricoGssMedico } from "./HistoricoGssMedico";
+import { RegistroProfissionalCard } from "./RegistroProfissionalCard";
 import { ContratoMedicoSection } from "./ContratoMedicoSection";
 
 export type MedicoDaFicha = {
@@ -148,7 +149,14 @@ export function FichaMedicoSheet({
             <TabsTrigger value="cadastro">Cadastro</TabsTrigger>
           </TabsList>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
-            <TabsContent value="na-gss" className="mt-0"><HistoricoGssMedico medicoId={medico.id} /></TabsContent>
+            <TabsContent value="na-gss" className="mt-0 space-y-6">
+              <HistoricoGssMedico medicoId={medico.id} />
+              {/* CRM e vínculos no CNES (09/12/2026): onde o médico trabalha em qualquer lugar, não só pela GSS. É o que
+                  responde "quem já trabalhou no Bahia Sul Mulher" quando o hospital não está em nenhuma escala. */}
+              {medico.lead_id
+                ? <RegistroProfissionalCard leadId={medico.lead_id} />
+                : <p className="text-sm text-muted-foreground">Sem cadastro de contato ligado: o CNES deste médico não foi consultado.</p>}
+            </TabsContent>
             <TabsContent value="documentos" className="mt-0 space-y-6">
               <ContratoMedicoSection medicoId={medico.id} />
               <OutrosDocumentos medicoId={medico.id} />
