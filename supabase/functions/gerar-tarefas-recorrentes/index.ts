@@ -7,6 +7,7 @@ const corsHeaders = {
 };
 
 const HORIZONTE_DIAS = 30;
+const HORIZONTE_PESSOAL_DIAS = 2;
 
 function addDays(d: Date, n: number) {
   const x = new Date(d);
@@ -100,9 +101,20 @@ Deno.serve(async (req) => {
       // Clamp absoluto: nada antes de hoje, nunca.
       const candidato = janelaCustomizada ? inicioJanela : inicioRec;
       const start = candidato > hoje ? candidato : hoje;
-      const limiteExclusivo = janelaCustomizada && fimJanela
+      // Pessoal: só hoje e amanhã (a Ramone chegou a ter 181 cópias abertas; o cron das 00h gera o resto dia a dia).
+      let limiteExclusivo = janelaCustomizada && fimJanela
         ? addDays(fimJanela, 1)
-        : addDays(start, HORIZONTE_DIAS);
+        : addDays(start, rec.escopo === "pessoal" ? HORIZONTE_PESSOAL_DIAS : HORIZONTE_DIAS);
+      // "Todos os dias até tal dia": data_fim é o último dia (inclusive). Passou do fim, a repetição desliga.
+      const fimRec = parseISODate(rec.data_fim);
+      if (fimRec) {
+        if (start > fimRec) {
+          await serviceClient.from("worklist_tarefa_recorrencias").update({ ativo: false }).eq("id", rec.id);
+          continue;
+        }
+        const aposFim = addDays(fimRec, 1);
+        if (aposFim < limiteExclusivo) limiteExclusivo = aposFim;
+      }
 
       for (let d = new Date(start); d < limiteExclusivo; d = addDays(d, 1)) {
         if (!deveGerarNoDia(rec, d)) continue;

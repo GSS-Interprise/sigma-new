@@ -19,9 +19,10 @@ export function AlertaTarefasHoraModal() {
   if (!user || isPublicRoute) return null;
   if (!pendentes.length) return null;
 
-  const abrirTarefa = (id: string) => {
+  // Tarefa pessoal mora na Home (bloco "Minhas tarefas pessoais"), não em Demandas.
+  const abrirTarefa = (id: string, pessoal: boolean) => {
     dispensar(id);
-    navigate(`/demandas?tarefa=${id}`);
+    navigate(pessoal ? `/?tarefa=${id}` : `/demandas?tarefa=${id}`);
   };
 
   const dispensarTodas = () => {
@@ -42,9 +43,9 @@ export function AlertaTarefasHoraModal() {
           <AlarmClock className="h-6 w-6 shrink-0 text-amber-300" />
           <div>
             <h2 className="text-lg font-bold uppercase tracking-wide">
-              {total} Tarefa{total > 1 ? "s" : ""} chegando
+              {total} Tarefa{total > 1 ? "s" : ""} na hora
             </h2>
-            <p className="text-xs opacity-90">Horário definido nos próximos 15 minutos</p>
+            <p className="text-xs opacity-90">Horário nos próximos 15 minutos ou que já passou hoje</p>
           </div>
         </div>
 
@@ -55,7 +56,7 @@ export function AlertaTarefasHoraModal() {
             .map((t) => (
               <button
                 key={t.id}
-                onClick={() => abrirTarefa(t.id)}
+                onClick={() => abrirTarefa(t.id, t.pessoal)}
                 className={cn(
                   "w-full text-left flex items-center justify-between gap-3 rounded-lg border border-amber-700/60 bg-amber-950/40 p-3 transition",
                   "hover:bg-amber-900/60 hover:border-amber-400 group",
@@ -64,7 +65,9 @@ export function AlertaTarefasHoraModal() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-white line-clamp-1">{t.titulo}</p>
                   <p className="text-[11px] text-amber-300 mt-0.5">
-                    {t.diff === 0 ? (
+                    {t.diff < 0 ? (
+                      <span className="font-bold">Era às {t.data_limite_hora.slice(0, 5)}</span>
+                    ) : t.diff === 0 ? (
                       <span className="font-bold">Agora ({t.data_limite_hora.slice(0, 5)})</span>
                     ) : (
                       <>
@@ -80,7 +83,7 @@ export function AlertaTarefasHoraModal() {
 
         <div className="flex items-center justify-between gap-3 border-t border-amber-900/60 bg-black p-3">
           <p className="text-[11px] text-zinc-400">
-            Clique numa tarefa para abrir ou dispense para ocultar até o próximo minuto.
+            Clique numa tarefa para abrir. Tarefa pessoal dispensada não volta hoje.
           </p>
           <Button
             size="sm"

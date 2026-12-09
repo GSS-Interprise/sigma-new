@@ -18,24 +18,30 @@ export function hojeLocal(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export type NovaTarefaPessoal = { titulo: string; data?: string; hora?: string; repete: Repete };
+// ate: último dia da repetição (Ramone, 08/12: "quero que me alerte todos os dias até tal dia").
+// para: outra pessoa marcada na tarefa (vira tarefa dela; os dois veem e conversam pelos comentários).
+export type NovaTarefaPessoal = { titulo: string; data?: string; hora?: string; repete: Repete; ate?: string; para?: string | null };
 
 /** Frase curta do que o aviso vai fazer, para a pessoa entender antes de criar e na confirmação. */
-export function explicarAviso({ data, hora, repete }: Omit<NovaTarefaPessoal, "titulo">): string | null {
+export function explicarAviso({ data, hora, repete, ate }: Omit<NovaTarefaPessoal, "titulo" | "para">): string | null {
   const h = (hora || "09:00").slice(0, 5);
-  if (repete !== "nao") return `${REPETE[repete]}, o Sigma te avisa às ${h}.`;
+  if (repete !== "nao") {
+    const fim = ate ? ` até ${format(parseLocalDate(ate) ?? new Date(ate), "dd/MM")}` : "";
+    return `${REPETE[repete]}${fim}, o Sigma avisa às ${h}.`;
+  }
   if (!data) return null;
   const dia = format(parseLocalDate(data) ?? new Date(data), "dd/MM");
-  return hora ? `O Sigma te avisa em ${dia} às ${h}.` : `Para ${dia}, sem aviso de hora.`;
+  return hora ? `O Sigma avisa em ${dia} às ${h}.` : `Para ${dia}, sem aviso de hora.`;
 }
 
 export function useCriarTarefaPessoal() {
   const { user } = useAuth();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ titulo, data, hora, repete }: NovaTarefaPessoal) => {
+    mutationFn: async ({ titulo, data, hora, repete, ate, para }: NovaTarefaPessoal) => {
       const t = titulo.replace(/\s+/g, " ").trim().slice(0, 200);
       if (t.length < 2) throw new Error("Escreva a tarefa.");
+      const outro = para && para !== user!.id ? para : null;
       if (repete !== "nao") {
         // Repetir sempre tem hora (é o lembrete); sem data começa hoje. A edge cria uma tarefa por dia (30 dias).
         const inicio = data || hojeLocal();
@@ -45,7 +51,9 @@ export function useCriarTarefaPessoal() {
           frequencia: repete === "diaria" ? "diaria" : "semanal",
           // dias_semana é NOT NULL; na diária vai vazio.
           dias_semana: repete === "uteis" ? [1, 2, 3, 4, 5] : repete === "semanal" ? [dow] : [],
-          proxima_geracao: inicio, hora: hora || "09:00", duracao_min: 15, participantes: [], checklist_template: [], ativo: true,
+          proxima_geracao: inicio, hora: hora || "09:00", duracao_min: 15, ativo: true, checklist_template: [],
+          // A edge põe participantes[0] como responsável de cada cópia.
+          participantes: outro ? [outro] : [], data_fim: ate && ate >= inicio ? ate : null,
         } as never).select("id").single();
         if (error) throw error;
         const { error: eGer } = await supabase.functions.invoke("gerar-tarefas-recorrentes", { body: { recorrencia_id: (rec as { id: string }).id } });
@@ -54,7 +62,7 @@ export function useCriarTarefaPessoal() {
       }
       const { error } = await supabase.from("worklist_tarefas").insert({
         modulo: "demandas", titulo: t, status: "aberta", tipo: "tarefa", escopo: "pessoal", urgencia: "media",
-        prioridade: "media", created_by: user!.id, responsavel_id: user!.id, data_limite: data || null,
+        prioridade: "media", created_by: user!.id, responsavel_id: outro ?? user!.id, data_limite: data || null,
         // Com hora, o aviso de "tarefa chegando" (AlertaTarefasHoraModal) abre 15 min antes; hora sem data não avisa.
         data_limite_hora: data && hora ? hora : null,
       } as never);

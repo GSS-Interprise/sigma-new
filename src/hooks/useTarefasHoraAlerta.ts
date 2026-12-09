@@ -13,7 +13,45 @@ export type TarefaHoraAlerta = {
   titulo: string;
   data_limite_hora: string;
   diff: number;
+  pessoal: boolean;
 };
+
+// Tarefa pessoal (Ramone, 08/12/2026: "pedi para ele me alertar ontem e não apareceu"): a janela de 0-15 min só
+// pegava quem estava com o Sigma aberto naquela hora. A pessoal agora avisa também depois da hora, até ela ver
+// (Abrir ou Dispensar grava em localStorage e não volta mais naquele dia). Demais demandas seguem só na janela.
+const CHAVE_VISTAS = (dia: string) => `tarefa-hora-vista:${dia}`;
+function lerVistas(dia: string): string[] {
+  try { return JSON.parse(localStorage.getItem(CHAVE_VISTAS(dia)) || "[]"); } catch { return []; }
+}
+export function marcarVista(dia: string, id: string) {
+  try {
+    const v = lerVistas(dia);
+    if (!v.includes(id)) localStorage.setItem(CHAVE_VISTAS(dia), JSON.stringify([...v, id]));
+  } catch { /* sem localStorage */ }
+}
+
+// Bipe curto em dois tons (Ramone: "alerta no cantinho da tela com barulhinho"). Sem arquivo de som; o navegador só
+// toca depois de algum clique na página, o que no Sigma aberto já aconteceu.
+function tocarAviso() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    [880, 1175].forEach((freq, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      const t0 = ctx.currentTime + i * 0.18;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0);
+      o.stop(t0 + 0.17);
+    });
+    setTimeout(() => ctx.close(), 600);
+  } catch { /* sem áudio */ }
+}
 
 const EMPTY: any[] = [];
 
@@ -47,7 +85,7 @@ export function useTarefasHoraAlerta() {
 
       const { data } = await supabase
         .from("worklist_tarefas")
-        .select("id, titulo, data_limite, data_limite_hora, status, modulo")
+        .select("id, titulo, data_limite, data_limite_hora, status, modulo, escopo")
         .eq("modulo", "demandas")
         .neq("status", "concluida")
         .is("deleted_at", null)
@@ -76,20 +114,26 @@ export function useTarefasHoraAlerta() {
     const agora = new Date();
     const nowMin = agora.getHours() * 60 + agora.getMinutes();
 
+    const vistas = lerVistas(hojeISO);
     const novosPendentes: TarefaHoraAlerta[] = [];
+    let tocar = false;
     for (const t of tarefas as any[]) {
+      if (vistas.includes(t.id)) continue;
+      const pessoal = t.escopo === "pessoal";
       const hora: string = t.data_limite_hora;
       const [hh, mm] = hora.split(":").map((n: string) => parseInt(n, 10));
       if (isNaN(hh) || isNaN(mm)) continue;
       const taskMin = hh * 60 + mm;
       const diff = taskMin - nowMin;
-      // Janela: 0 a 15 min antes do horário => mostra modal grande
-      if (diff >= 0 && diff <= 15) {
-        novosPendentes.push({ id: t.id, titulo: t.titulo, data_limite_hora: hora, diff });
+      // Janela: 0 a 15 min antes do horário => mostra modal grande (pessoal: também depois da hora, até ver)
+      if (diff <= 15 && (diff >= 0 || pessoal)) {
+        novosPendentes.push({ id: t.id, titulo: t.titulo, data_limite_hora: hora, diff, pessoal });
         if (!avisadas.includes(t.id)) {
+          tocar = true;
           try {
             if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-              new Notification(`Tarefa em ${diff} min`, { body: `${t.titulo} • ${hora.slice(0, 5)}` });
+              const quando = diff > 0 ? `Tarefa em ${diff} min` : diff === 0 ? "Tarefa agora" : `Tarefa das ${hora.slice(0, 5)}`;
+              new Notification(quando, { body: `${t.titulo} • ${hora.slice(0, 5)}`, tag: `tarefa-${t.id}` });
             } else if (typeof Notification !== "undefined" && Notification.permission === "default") {
               Notification.requestPermission();
             }
@@ -105,11 +149,16 @@ export function useTarefasHoraAlerta() {
     } catch {
       /* ignore */
     }
+    if (tocar) tocarAviso();
     setPendentes(novosPendentes);
   }, [tarefas, hojeISO]);
 
+  // Pessoal: dispensar vale para o dia todo. Demanda comum: some até o próximo minuto (como sempre foi).
   const dispensar = (id: string) => {
-    setPendentes((p) => p.filter((t) => t.id !== id));
+    setPendentes((p) => {
+      if (p.find((t) => t.id === id)?.pessoal) marcarVista(hojeISO, id);
+      return p.filter((t) => t.id !== id);
+    });
   };
 
   return { pendentes, dispensar };

@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { differenceInCalendarDays, format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Check, Lock, Plus, Repeat, RotateCcw, Trash2 } from "lucide-react";
+import { BellRing, Check, Lock, MessageSquare, Plus, Repeat, RotateCcw, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { parseLocalDate } from "@/lib/dateUtils";
 import { CHAVE_TAREFAS_PESSOAIS, REPETE, explicarAviso, hojeLocal, useCriarTarefaPessoal, type Repete } from "@/hooks/useTarefaPessoal";
@@ -22,7 +24,15 @@ import { CHAVE_TAREFAS_PESSOAIS, REPETE, explicarAviso, hojeLocal, useCriarTaref
 // Repetição (Ramone, 04/12/2026: "tarefa recorrente me lembrar todos dias"): usa a recorrência das Demandas
 // (worklist_tarefa_recorrencias, escopo 'pessoal', só o dono vê). A edge gerar-tarefas-recorrentes cria uma tarefa
 // por dia para os próximos 30 dias; aqui aparece só a de hoje (ou a próxima), e a dos dias que passaram some.
-type Pessoal = { id: string; titulo: string; data_limite: string | null; data_limite_hora: string | null; created_at: string; recorrencia_id: string | null };
+// Marcar outra pessoa (Ramone, 08/12/2026: "às vezes é uma coisa que não é minha, é perguntar para a pessoa; se eu já
+// marco, a pessoa já sabe que tem que me responder no Sigma"): a tarefa continua pessoal (ninguém mais vê), mas com
+// responsavel_id da pessoa marcada. As duas veem na própria lista, conversam pelos comentários e o sino avisa
+// (gatilhos em 20261208190000_tarefas_pessoais_v2.sql).
+type Pessoal = {
+  id: string; titulo: string; descricao: string | null; data_limite: string | null; data_limite_hora: string | null;
+  created_at: string; recorrencia_id: string | null; created_by: string; responsavel_id: string | null;
+};
+type Comentario = { id: string; user_id: string; conteudo: string; created_at: string };
 type Recorrencia = { id: string; frequencia: string; dias_semana: number[] | null };
 
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -62,14 +72,22 @@ export function MinhasTarefasPessoais() {
   const [rascunho, setRascunho] = useState("");
   const [todas, setTodas] = useState(false);
   const [verConcluidas, setVerConcluidas] = useState(false);
+  const [para, setPara] = useState<string>("eu");
+  const [ate, setAte] = useState("");
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  // Link do sino ("/?tarefa=<id>") abre a tarefa já expandida.
+  useEffect(() => { const id = params.get("tarefa"); if (id) setAberta(id); }, [params]);
+  const [permissao, setPermissao] = useState<NotificationPermission | "indisponivel">(
+    typeof Notification === "undefined" ? "indisponivel" : Notification.permission);
 
   const { data: tarefas = [], isLoading, isError } = useQuery({
     queryKey: [...CHAVE, user?.id],
     enabled: !!user?.id,
     queryFn: async () => {
       const { data, error } = await supabase.from("worklist_tarefas")
-        .select("id, titulo, data_limite, data_limite_hora, created_at, recorrencia_id")
-        .eq("modulo", "demandas").eq("escopo", "pessoal").eq("created_by", user!.id)
+        .select("id, titulo, descricao, data_limite, data_limite_hora, created_at, recorrencia_id, created_by, responsavel_id")
+        .eq("modulo", "demandas").eq("escopo", "pessoal").or(`created_by.eq.${user!.id},responsavel_id.eq.${user!.id}`)
         .neq("status", "concluida").is("deleted_at", null)
         .order("data_limite", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
       if (error) throw error;
@@ -95,13 +113,33 @@ export function MinhasTarefasPessoais() {
     queryFn: async () => {
       const { data, error } = await supabase.from("worklist_tarefas")
         .select("id, titulo, concluida_em")
-        .eq("modulo", "demandas").eq("escopo", "pessoal").eq("created_by", user!.id)
+        .eq("modulo", "demandas").eq("escopo", "pessoal").or(`created_by.eq.${user!.id},responsavel_id.eq.${user!.id}`)
         .eq("status", "concluida").is("deleted_at", null)
         .order("concluida_em", { ascending: false, nullsFirst: false }).order("id").limit(30);
       if (error) throw error;
       return (data ?? []) as { id: string; titulo: string; concluida_em: string | null }[];
     },
   });
+
+  // Equipe ativa para marcar (e nome de quem marcou).
+  const { data: equipe = [] } = useQuery({
+    queryKey: ["tarefas-pessoais-equipe"],
+    enabled: !!user?.id,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("profiles").select("id, nome_completo")
+        .eq("status", "ativo").order("nome_completo").order("id");
+      if (error) throw error;
+      return (data ?? []) as { id: string; nome_completo: string | null }[];
+    },
+  });
+  const nomeDe = useMemo(() => {
+    const m = new Map(equipe.map((p) => [p.id, (p.nome_completo ?? "").trim()]));
+    return (id: string | null | undefined) => {
+      const n = (id && m.get(id)) || "";
+      return n ? n.split(/\s+/).slice(0, 2).map((x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(" ") : "Alguém";
+    };
+  }, [equipe]);
 
   const recIds = useMemo(() => [...new Set(tarefas.map((t) => t.recorrencia_id).filter(Boolean))] as string[], [tarefas]);
   const { data: recorrencias = {} } = useQuery({
@@ -128,11 +166,13 @@ export function MinhasTarefasPessoais() {
     onError: (e: Error) => toast.error(e.message || "Não deu para salvar."),
   });
   const criar = useCriarTarefaPessoal();
-  const anotar = () => criar.mutate({ titulo, data, hora, repete }, {
+  const marcado = para !== "eu" ? para : null;
+  const anotar = () => criar.mutate({ titulo, data, hora, repete, ate, para: marcado }, {
     onSuccess: () => {
-      const aviso = explicarAviso({ data, hora, repete });
-      toast.success(aviso ? `Anotada. ${aviso}` : "Anotada.");
-      setTitulo(""); setData(""); setHora(""); setRepete("nao");
+      const aviso = explicarAviso({ data, hora, repete, ate });
+      const quem = marcado ? ` ${nomeDe(marcado)} recebeu o aviso no sino.` : "";
+      toast.success(`Anotada.${aviso ? ` ${aviso}` : ""}${quem}`);
+      setTitulo(""); setData(""); setHora(""); setRepete("nao"); setAte(""); setPara("eu");
     },
     onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
   });
@@ -196,7 +236,7 @@ export function MinhasTarefasPessoais() {
           </span>
         )}
         <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <Lock className="h-3 w-3" aria-hidden /> Só você vê
+          <Lock className="h-3 w-3" aria-hidden /> Só você e quem você marcar
         </span>
       </header>
 
@@ -208,7 +248,19 @@ export function MinhasTarefasPessoais() {
       >
         <div className="flex items-center gap-2">
         <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={200}
-          placeholder="Anotar uma tarefa só sua" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
+          placeholder="Anotar uma tarefa" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
+        <Select value={para} onValueChange={setPara}>
+          <SelectTrigger className="h-9 w-[170px] shrink-0" aria-label="Para quem">
+            <UserRound className="mr-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-72">
+            <SelectItem value="eu">Para mim</SelectItem>
+            {equipe.filter((p) => p.id !== user?.id && p.nome_completo).map((p) => (
+              <SelectItem key={p.id} value={p.id}>{nomeDe(p.id)}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button type="submit" size="sm" className="h-9 shrink-0 gap-1" disabled={!podeCriar}>
           <Plus className="h-4 w-4" /> {criar.isPending ? "Anotando…" : "Anotar"}
         </Button>
@@ -220,7 +272,7 @@ export function MinhasTarefasPessoais() {
         <Input type="time" value={hora} onChange={(e) => setHora(e.target.value)} disabled={!data && repete === "nao"}
           aria-label="Hora do aviso" title={data || repete !== "nao" ? "O Sigma avisa 15 minutos antes desta hora" : "Escolha a data para pôr hora"}
           className="h-9 w-[110px] shrink-0" />
-        <Select value={repete} onValueChange={(v) => { setRepete(v as Repete); if (v !== "nao" && !hora) setHora("09:00"); if (v === "nao" && !data) setHora(""); }}>
+        <Select value={repete} onValueChange={(v) => { setRepete(v as Repete); if (v !== "nao" && !hora) setHora("09:00"); if (v === "nao") { setAte(""); if (!data) setHora(""); } }}>
           <SelectTrigger className="h-9 w-[140px] shrink-0" aria-label="Repetir">
             <SelectValue />
           </SelectTrigger>
@@ -228,8 +280,15 @@ export function MinhasTarefasPessoais() {
             {(Object.keys(REPETE) as Repete[]).map((k) => <SelectItem key={k} value={k}>{REPETE[k]}</SelectItem>)}
           </SelectContent>
         </Select>
-        {explicarAviso({ data, hora, repete }) && (
-          <span className="text-xs text-muted-foreground">{explicarAviso({ data, hora, repete })}</span>
+        {repete !== "nao" && (
+          <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+            até
+            <Input type="date" value={ate} min={data || hojeLocal()} onChange={(e) => setAte(e.target.value)}
+              aria-label="Repetir até (opcional)" title="Último dia (vazio = sem fim)" className="h-9 w-[150px]" />
+          </label>
+        )}
+        {explicarAviso({ data, hora, repete, ate }) && (
+          <span className="text-xs text-muted-foreground">{explicarAviso({ data, hora, repete, ate })}</span>
         )}
         </div>
       </form>
@@ -242,7 +301,7 @@ export function MinhasTarefasPessoais() {
       {isError && <p className="px-5 pb-5 text-sm text-destructive">Não deu para carregar suas tarefas pessoais. Recarregue a página.</p>}
       {!isLoading && !isError && tarefas.length === 0 && (
         <p className="px-5 pb-5 text-sm text-muted-foreground">
-          Nada anotado. Ninguém mais vê o que você anotar aqui, nem o administrador. Pelo Claude também dá: "cria uma tarefa para mim amanhã".
+          Nada anotado. Só você e quem você marcar veem, nem o administrador. Pelo Claude também dá: "cria uma tarefa para mim amanhã".
         </p>
       )}
 
@@ -250,8 +309,12 @@ export function MinhasTarefasPessoais() {
         <ul className="divide-y border-t">
           {lista.map((t) => {
             const p = prazo(t);
+            const minha = t.created_by === user?.id;
+            const compartilhada = !!t.responsavel_id && t.responsavel_id !== t.created_by;
+            const expandida = aberta === t.id;
             return (
-              <li key={t.id} className="group flex items-center gap-3 px-5 py-2">
+              <li key={t.id}>
+              <div className="group flex items-center gap-3 px-5 py-2">
                 <button type="button" onClick={() => concluir(t)} aria-label={`Concluir ${t.titulo}`} title="Concluir"
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-muted-foreground/40 text-transparent hover:border-primary hover:text-primary">
                   <Check className="h-3.5 w-3.5" />
@@ -262,10 +325,17 @@ export function MinhasTarefasPessoais() {
                     onKeyDown={(e) => { if (e.key === "Enter") salvarTitulo(t); if (e.key === "Escape") setEditando(null); }}
                     className="h-8 min-w-0 flex-1" aria-label="Editar tarefa" />
                 ) : (
-                  <button type="button" title="Clique para editar" onClick={() => { setEditando(t.id); setRascunho(t.titulo); }}
+                  <button type="button" title={minha ? "Clique para editar" : t.titulo}
+                    onClick={() => { if (minha) { setEditando(t.id); setRascunho(t.titulo); } else setAberta(expandida ? null : t.id); }}
                     className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline">
                     {t.titulo}
                   </button>
+                )}
+                {compartilhada && (
+                  <span className="max-w-[150px] shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                    title={minha ? "Você marcou esta pessoa" : "Quem marcou você"}>
+                    {minha ? `Para ${nomeDe(t.responsavel_id)}` : `De ${nomeDe(t.created_by)}`}
+                  </span>
                 )}
                 {t.recorrencia_id && (
                   <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground" title="Esta tarefa se repete">
@@ -275,14 +345,24 @@ export function MinhasTarefasPessoais() {
                 <label className={cn("relative shrink-0 cursor-pointer text-xs tabular-nums", p.atrasada ? "font-medium text-amber-700" : "text-muted-foreground")}
                   title="Mudar a data">
                   {p.texto}
-                  <input type="date" value={t.data_limite ?? ""} aria-label={`Data de ${t.titulo}`}
+                  <input type="date" value={t.data_limite ?? ""} aria-label={`Data de ${t.titulo}`} disabled={!minha}
                     onChange={(e) => alterar.mutate({ id: t.id, patch: e.target.value ? { data_limite: e.target.value } : { data_limite: null, data_limite_hora: null } })}
                     className="absolute inset-0 cursor-pointer opacity-0" />
                 </label>
-                <button type="button" onClick={() => apagar(t)} aria-label={`Apagar ${t.titulo}`} title="Apagar"
-                  className="shrink-0 rounded p-1 text-muted-foreground/60 hover:text-destructive">
-                  <Trash2 className="h-4 w-4" />
+                <button type="button" onClick={() => setAberta(expandida ? null : t.id)} aria-expanded={expandida}
+                  aria-label={`Observações e conversa de ${t.titulo}`} title={compartilhada ? "Observações e conversa" : "Observações"}
+                  className={cn("relative shrink-0 rounded p-1 hover:text-foreground", expandida ? "text-primary" : "text-muted-foreground/60")}>
+                  <MessageSquare className="h-4 w-4" />
+                  {t.descricao && <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />}
                 </button>
+                {minha ? (
+                  <button type="button" onClick={() => apagar(t)} aria-label={`Apagar ${t.titulo}`} title="Apagar"
+                    className="shrink-0 rounded p-1 text-muted-foreground/60 hover:text-destructive">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                ) : <span className="w-6 shrink-0" aria-hidden />}
+              </div>
+              {expandida && <DetalheTarefa tarefa={t} compartilhada={compartilhada} nomeDe={nomeDe} onSalvo={atualizar} />}
               </li>
             );
           })}
@@ -326,11 +406,113 @@ export function MinhasTarefasPessoais() {
             {todas ? "Mostrar menos" : `Ver as ${tarefas.length}`}
           </button>
         )}
+        {permissao === "default" && (
+          <button type="button" className="flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+            title="O navegador avisa na hora da tarefa, mesmo com o Sigma em outra aba"
+            onClick={() => Notification.requestPermission().then((r) => {
+              setPermissao(r);
+              if (r === "granted") toast.success("Pronto. O navegador vai avisar na hora das tarefas.");
+            })}>
+            <BellRing className="h-3.5 w-3.5" aria-hidden /> Ativar aviso no navegador
+          </button>
+        )}
         <button type="button" onClick={() => setVerConcluidas(!verConcluidas)} aria-expanded={verConcluidas}
           className="ml-auto text-sm text-muted-foreground hover:text-foreground hover:underline">
           {verConcluidas ? "Esconder concluídas" : "Ver concluídas"}
         </button>
       </div>
     </section>
+  );
+}
+
+/** Observações (descricao) e, na tarefa compartilhada, a conversa entre quem marcou e quem foi marcado. */
+function DetalheTarefa({ tarefa, compartilhada, nomeDe, onSalvo }: {
+  tarefa: Pessoal; compartilhada: boolean; nomeDe: (id: string | null | undefined) => string; onSalvo: () => void;
+}) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const [obs, setObs] = useState(tarefa.descricao ?? "");
+  const [resposta, setResposta] = useState("");
+  useEffect(() => { setObs(tarefa.descricao ?? ""); }, [tarefa.descricao]);
+
+  const salvarObs = useMutation({
+    mutationFn: async () => {
+      const novo = obs.trim() || null;
+      if (novo === (tarefa.descricao ?? null)) return false;
+      const { error } = await supabase.from("worklist_tarefas")
+        .update({ descricao: novo, updated_at: new Date().toISOString() } as never).eq("id", tarefa.id);
+      if (error) throw error;
+      return true;
+    },
+    onSuccess: (mudou) => { if (mudou) { toast.success("Observação salva."); onSalvo(); } },
+    onError: (e: Error) => toast.error(e.message || "Não deu para salvar a observação."),
+  });
+
+  const chave = ["tarefa-pessoal-conversa", tarefa.id];
+  const { data: conversa = [], isLoading } = useQuery({
+    queryKey: chave,
+    enabled: compartilhada,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("worklist_tarefa_comentarios")
+        .select("id, user_id, conteudo, created_at").eq("tarefa_id", tarefa.id)
+        .order("created_at", { ascending: true }).order("id");
+      if (error) throw error;
+      return (data ?? []) as Comentario[];
+    },
+  });
+  const responder = useMutation({
+    mutationFn: async () => {
+      const texto = resposta.trim();
+      if (!texto) return;
+      const { error } = await supabase.from("worklist_tarefa_comentarios")
+        .insert({ tarefa_id: tarefa.id, user_id: user!.id, conteudo: texto } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      const outro = tarefa.created_by === user?.id ? tarefa.responsavel_id : tarefa.created_by;
+      toast.success(`Enviado. ${nomeDe(outro)} recebe o aviso no sino.`);
+      setResposta("");
+      qc.invalidateQueries({ queryKey: chave });
+    },
+    onError: (e: Error) => toast.error(e.message || "Não deu para enviar."),
+  });
+
+  return (
+    <div className="space-y-3 border-t bg-muted/30 px-5 py-3 pl-[52px]">
+      <div className="space-y-1">
+        <label htmlFor={`obs-${tarefa.id}`} className="text-xs font-medium text-muted-foreground">Observações</label>
+        <Textarea id={`obs-${tarefa.id}`} rows={2} value={obs} maxLength={2000} onChange={(e) => setObs(e.target.value)}
+          onBlur={() => salvarObs.mutate()} placeholder="Detalhes, contexto, o que precisa ser feito"
+          className="min-h-[60px] resize-y bg-background text-sm" />
+      </div>
+      {compartilhada && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted-foreground">Conversa</p>
+          {isLoading && <Skeleton className="h-8 w-full" />}
+          {!isLoading && conversa.length === 0 && (
+            <p className="text-sm text-muted-foreground">Nenhuma resposta ainda.</p>
+          )}
+          {conversa.length > 0 && (
+            <ul className="space-y-1.5">
+              {conversa.map((c) => (
+                <li key={c.id} className="text-sm">
+                  <span className="font-medium">{c.user_id === user?.id ? "Você" : nomeDe(c.user_id)}</span>
+                  <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{format(new Date(c.created_at), "dd/MM HH:mm")}</span>
+                  <p className="whitespace-pre-wrap break-words text-foreground/90">{c.conteudo}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); responder.mutate(); }}>
+            <Input value={resposta} onChange={(e) => setResposta(e.target.value)} maxLength={1000}
+              placeholder="Responder" aria-label="Responder na tarefa" className="h-9 min-w-0 flex-1 bg-background" />
+            <Button type="submit" size="sm" className="h-9 shrink-0" disabled={!resposta.trim() || responder.isPending}>
+              {responder.isPending ? "Enviando…" : "Enviar"}
+            </Button>
+          </form>
+        </div>
+      )}
+    </div>
   );
 }
