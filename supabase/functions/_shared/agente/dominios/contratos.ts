@@ -399,6 +399,48 @@ async function contratoMedico(ctx: Ctx, a: Record<string, unknown>): Promise<Res
   };
 }
 
+// Documentos da empresa (09/12/2026, pedido do Raul para a Ramone): certidões e documentos de habilitação da GSS com
+// validade, os mesmos da tela Documentos da empresa (EmpresaDocumentosTab.tsx). Só os vigentes (substituido_em nulo:
+// "Renovar" guarda a versão antiga com substituido_em). Mesmas faixas dos cartões: vencido = validade antes de hoje;
+// vencendo = de hoje até hoje + N dias (a tela usa 30); válido = depois disso; sem validade = validade nula.
+type DocEmpresa = { id: string; tipo: string; nome: string | null; emissor: string | null; validade: string | null };
+
+async function documentosEmpresa(ctx: Ctx, a: Record<string, unknown>): Promise<Resultado> {
+  const dias = Math.round(Number(a.dias ?? 30));
+  if (!Number.isFinite(dias) || dias < 1 || dias > 365) throw new ErroFerramenta("dias deve ser de 1 a 365");
+  const todos = a.todos === true;
+  const { data, error } = await ctx.svc.from("empresa_documentos").select("id, tipo, nome, emissor, validade")
+    .is("substituido_em", null).order("validade", { ascending: true, nullsFirst: false }).order("id");
+  if (error) throw error;
+  const docs = (data || []) as DocEmpresa[];
+  const { data: ult } = await ctx.svc.from("empresa_documentos").select("updated_at").order("updated_at", { ascending: false }).order("id").limit(1).maybeSingle();
+  const fonte: Fonte = { nome: `${FONTE}, Documentos da empresa`, atualizado_em: ult?.updated_at ?? null };
+  const hoje = hojeBR(ctx.agora);
+  const limite = somaDias(hoje, dias);
+  const faixa = (d: DocEmpresa) => !d.validade ? "sem" : d.validade < hoje ? "vencido" : d.validade <= limite ? "vencendo" : "valido";
+  const linha = (d: DocEmpresa) => {
+    const nome = `${d.tipo.replace(/\s+/g, " ").trim()}${d.nome?.trim() ? ` (${d.nome.replace(/\s+/g, " ").trim()})` : ""}`;
+    return `- **${nome}**: ${d.validade ? `validade ${diaBR(d.validade)}` : "sem validade"}${d.emissor?.trim() ? ` · ${d.emissor.trim()}` : ""}`;
+  };
+  const vencidos = docs.filter((d) => faixa(d) === "vencido");
+  const vencendo = docs.filter((d) => faixa(d) === "vencendo");
+  const totais = { vigentes: docs.length, vencidos: vencidos.length, vencendo: vencendo.length, validos: docs.filter((d) => faixa(d) === "valido").length, sem_validade: docs.filter((d) => faixa(d) === "sem").length };
+  const blocos: string[] = [];
+  if (vencidos.length) blocos.push(`\n### Vencidos\n${vencidos.map(linha).join("\n")}`);
+  if (vencendo.length) blocos.push(`\n### Vencem nos próximos ${dias} dias\n${vencendo.map(linha).join("\n")}`);
+  if (todos) {
+    const resto = docs.filter((d) => faixa(d) === "valido" || faixa(d) === "sem");
+    if (resto.length) blocos.push(`\n### Demais vigentes\n${resto.map(linha).join("\n")}`);
+  }
+  return {
+    resumo: `**Documentos da empresa**: ${totais.vigentes} vigentes. ${totais.vencidos} vencidos, ${totais.vencendo} vencem nos próximos ${dias} dias, ${totais.validos} válidos depois disso e ${totais.sem_validade} sem validade.`,
+    corpo: blocos.join("\n") || undefined,
+    dados: { hoje, dias, todos, vencidos: vencidos.map((d) => [d.id, d.validade]), vencendo: vencendo.map((d) => [d.id, d.validade]), vigentes: todos ? docs.map((d) => d.id) : undefined },
+    totais,
+    fonte,
+  };
+}
+
 async function frescorTexto(ctx: Ctx): Promise<Fonte> {
   const { data } = await ctx.svc.from("contrato_anexo_leitura").select("lido_em").order("lido_em", { ascending: false }).order("anexo_id").limit(1).maybeSingle();
   return { nome: `${FONTE}, texto dos PDFs lido`, atualizado_em: data?.lido_em ?? null };
@@ -407,9 +449,9 @@ async function frescorTexto(ctx: Ctx): Promise<Fonte> {
 export const contratos: Dominio = {
   id: "contratos",
   titulo: "Contratos",
-  versao: "1.2.0",
+  versao: "1.3.0",
   status: "ativo",
-  resumo: "contratos com clientes: panorama, vencimentos, situação de um contrato (itens, aditivos, reajustes), itens por serviço e o texto das cláusulas (PDFs anexados); e o contrato de cada médico (valores, obrigações, rescisão).",
+  resumo: "contratos com clientes: panorama, vencimentos, situação de um contrato (itens, aditivos, reajustes), itens por serviço e o texto das cláusulas (PDFs anexados); e o contrato de cada médico (valores, obrigações, rescisão); e a validade das certidões e documentos da empresa.",
   frescor,
   guia: {
     proposito: "Responde sobre os contratos da GSS com clientes (hospitais, prefeituras) cadastrados na tela de Contratos do Sigma. Os números batem com os cartões da tela: ativos, vencidos, a vencer em 30 dias, pendência e sem anexo.",
@@ -430,6 +472,7 @@ export const contratos: Dominio = {
       { pergunta: "Quanto cobramos de X / quais contratos têm o serviço Y", ferramenta: "contratos_itens" },
       { pergunta: "O que o contrato diz sobre X / de quem é o valor de Y / qual a regra de multa, rescisão, pagamento, particular", ferramenta: "contratos_clausulas", observacao: "pergunta = o assunto em poucas palavras; contrato = cliente ou número, se a pessoa citou" },
       { pergunta: "O que diz o contrato do médico X / quanto o Dr. X recebe / o que ele pode e não pode / multa, rescisão, exclusividade do médico", ferramenta: "contratos_medico", observacao: "medico = nome; pergunta = o assunto (vazio = objeto, valores, vigência e rescisão)" },
+      { pergunta: "Alguma certidão ou documento da empresa vencendo / vencido / validade da CND, alvará, CRM, RQE", ferramenta: "contratos_documentos_empresa", observacao: "dias: padrão 30; todos=true para a lista inteira" },
     ],
     regras: [
       "Contrato vencido é o que a tela mostra como vencido: diga que pode ser renovação não lançada, não afirme que o serviço parou.",
@@ -503,6 +546,16 @@ export const contratos: Dominio = {
         pergunta: { type: "string", description: "Opcional: assunto em poucas palavras (ex.: valor por laudo, exclusividade, rescisão)" },
       }, required: ["medico"] },
       executar: contratoMedico,
+    },
+    {
+      nome: "contratos_documentos_empresa",
+      titulo: "Documentos da empresa",
+      descricao: "Certidões e documentos de habilitação da GSS (tela Documentos da empresa) com validade: vencidos, os que vencem nos próximos N dias, válidos e sem validade. Padrão: 30 dias, mesma faixa dos cartões da tela.",
+      inputSchema: { type: "object", properties: {
+        dias: { type: "integer", description: "1 a 365 (padrão 30)" },
+        todos: { type: "boolean", description: "true lista também os válidos e os sem validade" },
+      } },
+      executar: documentosEmpresa,
     },
   ],
   prompts: [
