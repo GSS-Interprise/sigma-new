@@ -161,8 +161,9 @@ export function DisparosHojeFaixa({ className = "" }: { className?: string }) {
       {/* 2. Os últimos 7 dias (uma série: sem legenda; hoje em destaque; tracejado = estimativa) */}
       <div className="min-w-0">
         {/* Legenda só da Zenvia: a barra verde é a de sempre (Sigma). Com as duas, o título quebrava em 1024 px. */}
-        <p className="flex items-center gap-2.5 whitespace-nowrap text-xs font-medium text-muted-foreground">
-          Últimos 7 dias
+        {/* Com Zenvia e À mão a legenda passava 20 px da coluna em 1024 px (09/12): título curto e espaço menor. */}
+        <p className="flex items-center gap-2 whitespace-nowrap text-xs font-medium text-muted-foreground">
+          7 dias
           {temZenvia && (
             <span className="flex items-center gap-1 font-normal"><span className="h-2 w-2 rounded-sm bg-cyan-500" aria-hidden />Zenvia</span>
           )}
