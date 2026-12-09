@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { differenceInCalendarDays, format } from "date-fns";
@@ -49,6 +49,24 @@ function rotuloRepete(r: Recorrencia | undefined): string {
 const VISIVEIS = 8;
 const CHAVE = CHAVE_TAREFAS_PESSOAIS;
 
+// Marcar com @ no texto (Raul, 09/12/2026: "colocar @ a pessoa no texto e isso seja suficiente para marcar"). Busca
+// pelo começo de cada palavra do nome, sem acento: "@ana" acha "Ana Paula", não "Mariana". Até duas palavras depois
+// do @, para separar "@Ana P" de "@Ana R".
+const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const RE_ARROBA_NO_CURSOR = /(?:^|\s)@([^\s@]*(?: [^\s@]*)?)$/u;
+type Membro = { id: string; nome_completo: string | null };
+function quemBate(equipe: Membro[], termo: string, euId?: string): Membro[] {
+  const termos = semAcento(termo).trim().split(/\s+/).filter(Boolean);
+  return equipe.filter((p) => {
+    if (!p.nome_completo || p.id === euId) return false;
+    if (!termos.length) return true;
+    const palavras = semAcento(p.nome_completo).split(/\s+/);
+    return termos.every((x) => palavras.some((w) => w.startsWith(x)));
+  });
+}
+const tirarMencao = (texto: string, nome: string) =>
+  texto.replace(new RegExp(`@${nome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "giu"), " ").replace(/\s+/g, " ").trim();
+
 function prazo(t: Pessoal): { texto: string; atrasada: boolean } {
   if (!t.data_limite) return { texto: "Sem data", atrasada: false };
   const d = parseLocalDate(t.data_limite) ?? new Date(t.data_limite);
@@ -75,6 +93,10 @@ export function MinhasTarefasPessoais() {
   const [para, setPara] = useState<string>("eu");
   const [ate, setAte] = useState("");
   const [aberta, setAberta] = useState<string | null>(null);
+  const [sugestao, setSugestao] = useState<{ termo: string; ate: number } | null>(null);
+  const [sugIdx, setSugIdx] = useState(0);
+  const [paraPorArroba, setParaPorArroba] = useState(false);
+  const campoTitulo = useRef<HTMLInputElement>(null);
   const [params] = useSearchParams();
   // Link do sino ("/?tarefa=<id>") abre a tarefa já expandida.
   useEffect(() => { const id = params.get("tarefa"); if (id) setAberta(id); }, [params]);
@@ -166,16 +188,61 @@ export function MinhasTarefasPessoais() {
     onError: (e: Error) => toast.error(e.message || "Não deu para salvar."),
   });
   const criar = useCriarTarefaPessoal();
-  const marcado = para !== "eu" ? para : null;
-  const anotar = () => criar.mutate({ titulo, data, hora, repete, ate, para: marcado }, {
-    onSuccess: () => {
-      const aviso = explicarAviso({ data, hora, repete, ate });
-      const quem = marcado ? ` ${nomeDe(marcado)} recebeu o aviso no sino.` : "";
-      toast.success(`Anotada.${aviso ? ` ${aviso}` : ""}${quem}`);
-      setTitulo(""); setData(""); setHora(""); setRepete("nao"); setAte(""); setPara("eu");
-    },
-    onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
-  });
+  const candidatos = useMemo(
+    () => (sugestao ? quemBate(equipe, sugestao.termo, user?.id).slice(0, 6) : []),
+    [sugestao, equipe, user?.id],
+  );
+
+  const digitarTitulo = (valor: string, cursor: number) => {
+    setTitulo(valor);
+    const m = valor.slice(0, cursor).match(RE_ARROBA_NO_CURSOR);
+    setSugestao(m ? { termo: m[1], ate: cursor } : null);
+    setSugIdx(0);
+    // apagou o @Fulano do texto: desmarca quem tinha vindo pelo @
+    if (paraPorArroba && para !== "eu" && !valor.toLowerCase().includes(`@${nomeDe(para).toLowerCase()}`)) {
+      setPara("eu"); setParaPorArroba(false);
+    }
+  };
+  const escolherPessoa = (p: Membro) => {
+    if (!sugestao) return;
+    const antes = titulo.slice(0, sugestao.ate).replace(/@([^\s@]*(?: [^\s@]*)?)$/u, `@${nomeDe(p.id)} `);
+    const novo = antes + titulo.slice(sugestao.ate).replace(/^\s+/, "");
+    setTitulo(novo); setPara(p.id); setParaPorArroba(true); setSugestao(null);
+    requestAnimationFrame(() => { campoTitulo.current?.focus(); campoTitulo.current?.setSelectionRange(antes.length, antes.length); });
+  };
+  const teclaTitulo = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (!sugestao || !candidatos.length) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setSugIdx((i) => (i + 1) % candidatos.length); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSugIdx((i) => (i - 1 + candidatos.length) % candidatos.length); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); escolherPessoa(candidatos[sugIdx] ?? candidatos[0]); }
+    else if (e.key === "Escape") { e.preventDefault(); setSugestao(null); }
+  };
+
+  const anotar = () => {
+    let marcado = para !== "eu" ? para : null;
+    let texto = titulo;
+    if (!marcado) {
+      // @ digitado sem escolher na lista: vale se só uma pessoa bate com a palavra
+      const m = texto.match(/@([^\s@]+)/u);
+      if (m) {
+        const ps = quemBate(equipe, m[1], user?.id);
+        if (ps.length > 1) { toast.error(`Mais de uma pessoa com "@${m[1]}". Escolha na lista que abre ao digitar o @.`); return; }
+        if (ps.length === 1) { marcado = ps[0].id; texto = texto.replace(m[0], " "); }
+      }
+    }
+    if (marcado) texto = tirarMencao(texto, nomeDe(marcado));
+    texto = texto.replace(/\s+/g, " ").trim();
+    if (texto.length < 2) { toast.error("Escreva o que fazer, além do @ da pessoa."); return; }
+    criar.mutate({ titulo: texto, data, hora, repete, ate, para: marcado }, {
+      onSuccess: () => {
+        const aviso = explicarAviso({ data, hora, repete, ate });
+        const quem = marcado ? ` ${nomeDe(marcado)} recebeu o aviso no sino.` : "";
+        toast.success(`Anotada.${aviso ? ` ${aviso}` : ""}${quem}`);
+        setTitulo(""); setData(""); setHora(""); setRepete("nao"); setAte(""); setPara("eu"); setParaPorArroba(false);
+      },
+      onError: (e: Error) => toast.error(e.message || "Não deu para anotar a tarefa."),
+    });
+  };
 
   const concluir = (t: Pessoal) =>
     alterar.mutate({ id: t.id, patch: { status: "concluida", concluida_em: new Date().toISOString() } }, {
@@ -247,9 +314,32 @@ export function MinhasTarefasPessoais() {
         onSubmit={(e) => { e.preventDefault(); if (podeCriar) anotar(); }}
       >
         <div className="flex items-center gap-2">
-        <Input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={200}
-          placeholder="Anotar uma tarefa" aria-label="Nova tarefa pessoal" className="h-9 min-w-0 flex-1" />
-        <Select value={para} onValueChange={setPara}>
+        <div className="relative min-w-0 flex-1">
+          <Input ref={campoTitulo} value={titulo} maxLength={200}
+            onChange={(e) => digitarTitulo(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+            onKeyDown={teclaTitulo} onBlur={() => setTimeout(() => setSugestao(null), 120)}
+            placeholder="Anotar uma tarefa (@ para marcar alguém)" aria-label="Nova tarefa pessoal"
+            role="combobox" aria-expanded={!!sugestao && candidatos.length > 0} aria-controls="tp-arroba"
+            aria-autocomplete="list" className="h-9 w-full" />
+          {sugestao && candidatos.length > 0 && (
+            <ul id="tp-arroba" role="listbox" aria-label="Marcar pessoa"
+              className="absolute left-0 top-full z-50 mt-1 w-72 max-w-full overflow-hidden rounded-md border bg-popover py-1 text-popover-foreground shadow-md">
+              {candidatos.map((p, i) => (
+                <li key={p.id} role="option" aria-selected={i === sugIdx}
+                  onMouseDown={(e) => { e.preventDefault(); escolherPessoa(p); }}
+                  onMouseEnter={() => setSugIdx(i)}
+                  className={cn("flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm", i === sugIdx && "bg-accent text-accent-foreground")}>
+                  <UserRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  {/* nome completo: há perfis com o mesmo nome curto (dois "Maikon Lucian") */}
+                  <span className="truncate" title={p.nome_completo ?? ""}>
+                    {(p.nome_completo ?? "").trim().split(/\s+/).map((x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(" ")}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <Select value={para} onValueChange={(v) => { setPara(v); setParaPorArroba(false); }}>
           <SelectTrigger className="h-9 w-[170px] shrink-0" aria-label="Para quem">
             <UserRound className="mr-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <SelectValue />

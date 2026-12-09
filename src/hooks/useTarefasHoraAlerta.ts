@@ -30,26 +30,25 @@ export function marcarVista(dia: string, id: string) {
   } catch { /* sem localStorage */ }
 }
 
-// Bipe curto em dois tons (Ramone: "alerta no cantinho da tela com barulhinho"). Sem arquivo de som; o navegador só
-// toca depois de algum clique na página, o que no Sigma aberto já aconteceu.
+// "Barulhinho" (Ramone: "alerta no cantinho da tela com barulhinho"), não bipe: um toque só, grave, baixo e que some
+// rápido (Raul, 09/12: "sem um bipe gigantesco"). Sem arquivo de som; o navegador só toca depois de algum clique na
+// página, o que no Sigma aberto já aconteceu. Só a tarefa pessoal toca; demanda segue muda como sempre foi.
 function tocarAviso() {
   try {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
-    [880, 1175].forEach((freq, i) => {
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
-      o.type = "sine";
-      o.frequency.value = freq;
-      const t0 = ctx.currentTime + i * 0.18;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
-      o.connect(g).connect(ctx.destination);
-      o.start(t0);
-      o.stop(t0 + 0.17);
-    });
-    setTimeout(() => ctx.close(), 600);
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "sine";
+    o.frequency.value = 660;
+    const t0 = ctx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    o.connect(g).connect(ctx.destination);
+    o.start(t0);
+    o.stop(t0 + 0.5);
+    setTimeout(() => ctx.close(), 800);
   } catch { /* sem áudio */ }
 }
 
@@ -129,7 +128,7 @@ export function useTarefasHoraAlerta() {
       if (diff <= 15 && (diff >= 0 || pessoal)) {
         novosPendentes.push({ id: t.id, titulo: t.titulo, data_limite_hora: hora, diff, pessoal });
         if (!avisadas.includes(t.id)) {
-          tocar = true;
+          if (pessoal) tocar = true;
           try {
             if (typeof Notification !== "undefined" && Notification.permission === "granted") {
               const quando = diff > 0 ? `Tarefa em ${diff} min` : diff === 0 ? "Tarefa agora" : `Tarefa das ${hora.slice(0, 5)}`;
