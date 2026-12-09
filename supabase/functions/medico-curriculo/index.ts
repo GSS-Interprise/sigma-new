@@ -77,7 +77,7 @@ async function processar(svc: any, id: string) {
   } catch (e) {
     const msg = String((e as Error).message).slice(0, 300);
     // IA sobrecarregada ou fora do ar (429/503/tempo): o currículo fica na fila e a próxima rodada tenta de novo.
-    if (/(429|500|502|503|504)|UNAVAILABLE|RESOURCE_EXHAUSTED|timed out|aborted/i.test(msg)) return { id, status: "pendente", erro: msg };
+    if (/\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|timed out|aborted/i.test(msg)) return { id, status: "pendente", erro: msg };
     await svc.from("medico_curriculos").update({ status: "erro", erro: msg, lido_em: new Date().toISOString() }).eq("id", id);
     return { id, status: "erro", erro: msg };
   }

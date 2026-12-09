@@ -1042,7 +1042,7 @@ export function LicitacaoDetailDialog({
       if (error) throw error;
 
       // "@agente pergunta": a edge lê o edital do card e responde no próprio card (P8, 03/12/2026).
-      if (/(^|\s)@agente/i.test(dados.texto) && novo?.id) {
+      if (/(^|\s)@agente\b/i.test(dados.texto) && novo?.id) {
         const { data: r, error: eAg } = await supabase.functions.invoke("licitacao-agente", { body: { atividade_id: novo.id } });
         if (eAg || r?.ok === false) toast.error(r?.error || "O agente não conseguiu começar. Tente de novo.");
       }

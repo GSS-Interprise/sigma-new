@@ -16,7 +16,7 @@ const MAX_TENTATIVAS = 4;
 const RETOMADA_DIAS = 14;
 // Erro que passa sozinho: modelo lotado ou fora do ar, limite de envio, envio que caiu, processamento que expirou.
 const ERRO_PASSAGEIRO =
-  /(429|500|502|503|504)|UNAVAILABLE|RESOURCE_EXHAUSTED|rate_limit|official_sender_rate_limited|chakra_send_failed|official_ai_send_failed|recovery_window_expired|timed? ?out|fetch failed|connection/i;
+  /\b(429|500|502|503|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|rate_limit|official_sender_rate_limited|chakra_send_failed|official_ai_send_failed|recovery_window_expired|timed? ?out|fetch failed|connection/i;
 
 serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
