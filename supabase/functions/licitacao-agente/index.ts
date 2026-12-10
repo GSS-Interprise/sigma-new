@@ -8,10 +8,15 @@
 //      sem Claude ligado ou com demora, ao Gemini;
 //   3. a resposta substitui o "lendo o edital…", com arquivo, item e página, e quem perguntou recebe aviso.
 // PDF escaneado (sem texto) fica de fora e a resposta diz isso: não há OCR aqui.
+//
+// Base de conhecimento (Projeto Ramone 10, 10/12/2026): quando quem pergunta é sócio (admin ou diretoria, os únicos
+// que veem a base), vão junto até 4 trechos de reuniões, atas e contratos que citam o órgão do card. A IA só usa isso
+// numa linha de "Atenção" separada da resposta, nunca para responder pelo edital. Licitador sem acesso à base não puxa
+// nada: reunião de diretoria é sigilosa e a resposta fica gravada no card, que a equipe toda vê.
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { extractText, getDocumentProxy } from "npm:unpdf@0.12.1";
-import { escolherPaginas, INSTRUCOES_AGENTE, lerResposta, montarPedido, type Pagina, perguntaDoComentario, temMarca, textoDoCard } from "../_shared/licitacao_agente.ts";
+import { escolherPaginas, historicoDoLugar, INSTRUCOES_AGENTE, termosDoLugar, type TrechoHistorico, lerResposta, montarPedido, type Pagina, perguntaDoComentario, temMarca, textoDoCard } from "../_shared/licitacao_agente.ts";
 import { claudeLigado, pedirAoClaude } from "../_shared/motor-ia.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
@@ -61,6 +66,24 @@ async function paginasDoArquivo(svc: Svc, a: { bucket: string; path: string; nom
   const linhas = textos.map((texto, i) => ({ bucket: a.bucket, path: a.path, pagina: i + 1, texto }));
   for (let i = 0; i < linhas.length; i += 200) await svc.from("licitacao_edital_paginas").upsert(linhas.slice(i, i + 200));
   return linhas.filter((l) => l.texto.length >= MIN_TEXTO_PAGINA).map((l) => ({ arquivo: a.nome, pagina: l.pagina, texto: l.texto }));
+}
+
+// Falha na base não derruba a resposta do edital: sem histórico, o agente responde como antes.
+async function historicoDoCard(svc: Svc, userId: string | null, servico: boolean, card: { orgao?: string | null; municipio_uf?: string | null }): Promise<TrechoHistorico[]> {
+  try {
+    if (!servico) {
+      const { data: pode } = await svc.rpc("pode_ver_conhecimento", { p_user: userId });
+      if (pode !== true) return [];
+    }
+    const termos = termosDoLugar(card.orgao, card.municipio_uf);
+    if (!termos.length) return [];
+    const { data, error } = await svc.rpc("conhecimento_buscar", { p_consulta: termos.join(" or "), p_limite: 12 });
+    if (error) { console.error("conhecimento_buscar", error.message); return []; }
+    return historicoDoLugar((data ?? []) as TrechoHistorico[], termos);
+  } catch (e) {
+    console.error("historico", (e as Error)?.message || e);
+    return [];
+  }
 }
 
 async function perguntarGemini(pedido: string): Promise<unknown> {
@@ -113,7 +136,7 @@ serve(async (req) => {
 
     const trabalho = (async () => {
       try {
-        const { data: card } = await svc.from("licitacoes").select("titulo, numero_edital, orgao").eq("id", c.licitacao_id).single();
+        const { data: card } = await svc.from("licitacoes").select("titulo, numero_edital, orgao, municipio_uf").eq("id", c.licitacao_id).single();
         const { data: anexos } = await svc.from("licitacoes_anexos").select("arquivo_nome, arquivo_url, bucket").eq("licitacao_id", c.licitacao_id);
         const arquivos = (anexos ?? [])
           .map((a: { arquivo_nome: string | null; arquivo_url: string; bucket: string | null }) =>
@@ -129,7 +152,8 @@ serve(async (req) => {
           await gravar(`Pergunta: ${pergunta}\n\nNão consegui ler o edital deste card: ${arquivos.length ? "nenhum PDF com texto" : "não há PDF anexado"}.${notaAvisos}`, "erro");
           return;
         }
-        const pedido = montarPedido(card ?? {}, pergunta, escolherPaginas(paginas, pergunta));
+        const historico = await historicoDoCard(svc, user?.id ?? null, servico, card ?? {});
+        const pedido = montarPedido(card ?? {}, pergunta, escolherPaginas(paginas, pergunta), historico);
         let bruto: unknown = null;
         if (await claudeLigado(svc)) {
           const r = await pedirAoClaude(svc, TIPO_CLAUDE, { instrucoes: INSTRUCOES_AGENTE, pedido, formato: "json" },
