@@ -12,6 +12,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ClausulaPrazo, frasePrazo, type ContratoPrazo } from "./ContratosVencendo";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- RPC nova fora dos tipos gerados
 const db = supabase as any;
@@ -45,6 +46,19 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
         .order("created_at", { ascending: false }).order("id");
       if (error) throw error;
       return (data ?? []) as Doc[];
+    },
+  });
+  // Prazo e rescisão de cada contrato (vw_medico_contratos_prazo, 10/12/2026): só os documentos do tipo contrato têm linha;
+  // aditivo, distrato e procuração aparecem sem a frase de prazo.
+  const prazos = useQuery({
+    enabled: podeVer.data === true,
+    queryKey: ["medico-contratos-prazo", medicoId],
+    queryFn: async () => {
+      const { data, error } = await db.from("vw_medico_contratos_prazo")
+        .select("id, medico_id, medico_nome, arquivo_nome, contrato_codigo, contrato_inicio, fim_prazo, proximo_fim, renova_auto, aviso_previo, aviso_dias, clausula_prazo, situacao")
+        .eq("medico_id", medicoId).order("id");
+      if (error) throw error;
+      return new Map(((data ?? []) as ContratoPrazo[]).map((c) => [c.id, c]));
     },
   });
   // Mesmos papéis da regra de inserção de medico_documentos.
@@ -104,20 +118,31 @@ export function ContratoMedicoSection({ medicoId }: { medicoId: string }) {
           </p>
         ) : (
           <ul className="divide-y rounded-md border">
-            {q.data!.map((d) => (
-              <li key={d.id} className="flex items-center justify-between gap-3 px-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium" title={d.arquivo_nome}>{d.arquivo_nome}</p>
-                  <p className="text-xs text-muted-foreground">
-                    Anexado em {format(new Date(d.created_at), "dd/MM/yyyy", { locale: ptBR })}
-                    {d.data_validade ? ` · vale até ${format(new Date(`${d.data_validade}T12:00:00`), "dd/MM/yyyy", { locale: ptBR })}` : ""}
-                  </p>
-                </div>
-                <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" onClick={() => abrir(d)}>
-                  <ExternalLink className="h-3.5 w-3.5" />Abrir
-                </Button>
-              </li>
-            ))}
+            {q.data!.map((d) => {
+              const p = prazos.data?.get(d.id);
+              const logo = p?.situacao === "vence_logo" || p?.situacao === "renova_logo";
+              return (
+                <li key={d.id} className="px-3 py-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium" title={d.arquivo_nome}>{d.arquivo_nome}</p>
+                      {p ? (
+                        <p className={`text-xs ${logo ? "font-medium text-amber-800 dark:text-amber-200" : "text-muted-foreground"}`}>{frasePrazo(p)}</p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Anexado em {format(new Date(d.created_at), "dd/MM/yyyy", { locale: ptBR })}
+                          {d.data_validade ? ` · vale até ${format(new Date(`${d.data_validade}T12:00:00`), "dd/MM/yyyy", { locale: ptBR })}` : ""}
+                        </p>
+                      )}
+                    </div>
+                    <Button variant="ghost" size="sm" className="shrink-0 gap-1.5" onClick={() => abrir(d)}>
+                      <ExternalLink className="h-3.5 w-3.5" />Abrir
+                    </Button>
+                  </div>
+                  {p && <ClausulaPrazo texto={p.clausula_prazo} />}
+                </li>
+              );
+            })}
           </ul>
         )}
     </section>

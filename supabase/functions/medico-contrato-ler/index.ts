@@ -16,6 +16,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { CotaGemini } from "../_shared/gemini_ocr.ts";
 import { lerDocumento } from "../_shared/ler_documento.ts";
 import { MIN_TEXTO } from "../_shared/contratos_texto.ts";
+import { lerPrazoContrato } from "../_shared/contrato_prazo.ts";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
@@ -79,8 +80,14 @@ serve(async (req) => {
         continue;
       }
       const { texto, metodo } = lido;
-      // O gatilho trg_medico_contrato_fatiar refaz os trechos da busca.
-      const { error: eUp } = await svc.from("medico_documentos").update({ texto_extraido: texto }).eq("id", d.id);
+      // O gatilho trg_medico_contrato_fatiar refaz os trechos da busca. Prazo e rescisão saem do mesmo texto, para o
+      // contrato novo entrar no alerta de vencimento (vw_medico_contratos_prazo, 10/12/2026).
+      const p = lerPrazoContrato(texto, String(d.arquivo_nome || d.arquivo_path));
+      const { error: eUp } = await svc.from("medico_documentos").update({
+        texto_extraido: texto, doc_tipo: p.doc_tipo, contrato_codigo: p.codigo, contrato_inicio: p.inicio,
+        contrato_fim: p.fim, prazo_qtd: p.prazo_qtd, prazo_unidade: p.prazo_unidade, renova_auto: p.renova_auto,
+        aviso_previo: p.aviso_previo, clausula_prazo: p.clausula, prazo_lido_em: new Date().toISOString(),
+      }).eq("id", d.id);
       if (eUp) throw new Error(eUp.message);
       await gravar({ status: "ok", metodo, caracteres: texto.length });
       resultado.push({ id: d.id, status: "ok", metodo, caracteres: texto.length });

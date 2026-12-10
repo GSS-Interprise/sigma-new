@@ -15,6 +15,7 @@ import { ImportarMedicosDialog } from "./ImportarMedicosDialog";
 import { FiltroMedicos, PendenciaEspecialidade } from "./FiltroMedicos";
 import { formatarEspecialidade } from "@/lib/especialidades";
 import { MedicosMetrics } from "./MedicosMetrics";
+import { ContratosVencendo } from "./ContratosVencendo";
 import { useAuth } from "@/contexts/AuthContext";
 import { subDays, isAfter, parseISO } from "date-fns";
 import {
@@ -502,6 +503,15 @@ export function CorpoClinicoTab() {
 
   return (
     <div className="space-y-4">
+      {/* Contrato vencendo ou renovando sozinho nos próximos 60 dias (só aparece quando há). */}
+      <ContratosVencendo
+        onAbrirMedico={(id) => {
+          const m = (medicos || []).find((x) => x.id === id);
+          if (m) setFicha(m as MedicoDaFicha);
+          else toast.error("Médico fora da lista atual. Limpe os filtros e tente de novo.");
+        }}
+      />
+
       {/* Cards de Métricas */}
       <MedicosMetrics
         medicos={medicos || []}
