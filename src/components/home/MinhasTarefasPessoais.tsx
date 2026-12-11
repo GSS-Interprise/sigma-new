@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { parseLocalDate } from "@/lib/dateUtils";
-import { CHAVE_TAREFAS_PESSOAIS, REPETE, explicarAviso, hojeLocal, useCriarTarefaPessoal, type Repete } from "@/hooks/useTarefaPessoal";
+import { CHAVE_TAREFAS_PESSOAIS, REPETE, explicarAviso, hojeLocal, nomeCurto, useCriarTarefaPessoal, useEquipeAtiva, type Repete } from "@/hooks/useTarefaPessoal";
 
 // Tarefas pessoais na Home (Ramone, 02/12/2026: "às vezes vou colocar 'Desligar fulano'; isso não pode aparecer
 // para outros"). Demanda com escopo 'pessoal': só quem criou vê e mexe, nem o admin (RLS em
@@ -148,23 +148,10 @@ export function MinhasTarefasPessoais() {
   });
 
   // Equipe ativa para marcar (e nome de quem marcou).
-  const { data: equipe = [] } = useQuery({
-    queryKey: ["tarefas-pessoais-equipe"],
-    enabled: !!user?.id,
-    staleTime: 10 * 60 * 1000,
-    queryFn: async () => {
-      const { data, error } = await supabase.from("profiles").select("id, nome_completo")
-        .eq("status", "ativo").order("nome_completo").order("id");
-      if (error) throw error;
-      return (data ?? []) as { id: string; nome_completo: string | null }[];
-    },
-  });
+  const { data: equipe = [] } = useEquipeAtiva();
   const nomeDe = useMemo(() => {
-    const m = new Map(equipe.map((p) => [p.id, (p.nome_completo ?? "").trim()]));
-    return (id: string | null | undefined) => {
-      const n = (id && m.get(id)) || "";
-      return n ? n.split(/\s+/).slice(0, 2).map((x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(" ") : "Alguém";
-    };
+    const m = new Map(equipe.map((p) => [p.id, p.nome_completo]));
+    return (id: string | null | undefined) => nomeCurto(id ? m.get(id) : null);
   }, [equipe]);
 
   const recIds = useMemo(() => [...new Set(tarefas.map((t) => t.recorrencia_id).filter(Boolean))] as string[], [tarefas]);
@@ -428,7 +415,31 @@ export function MinhasTarefasPessoais() {
                     {t.titulo}
                   </button>
                 )}
-                {compartilhada && (
+                {/* Trocar a pessoa depois de criada (Ramone, 11/12/2026: a tarefa que nasceu na pauta "depois não
+                    consigo editar para alocar"). Repetição fica de fora: trocar uma cópia não muda os outros dias. */}
+                {minha && !t.recorrencia_id ? (
+                  <Select value={compartilhada ? t.responsavel_id! : "eu"}
+                    onValueChange={(v) => {
+                      const novo = v === "eu" ? user!.id : v;
+                      if (novo === t.responsavel_id) return;
+                      alterar.mutate({ id: t.id, patch: { responsavel_id: novo } }, {
+                        onSuccess: () => toast.success(v === "eu" ? "A tarefa voltou para você." : `Tarefa passada para ${nomeDe(v)}. O Sigma avisou.`),
+                      });
+                    }}>
+                    <SelectTrigger aria-label={`Para quem é ${t.titulo}`} title="Para quem é a tarefa"
+                      className={cn("h-7 w-auto max-w-[170px] shrink-0 gap-1 border-0 px-2 text-xs shadow-none [&>svg:last-child]:hidden",
+                        compartilhada ? "rounded-full bg-muted text-muted-foreground" : "text-muted-foreground/60 hover:text-foreground")}>
+                      <UserRound className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      <span className="truncate">{compartilhada ? `Para ${nomeDe(t.responsavel_id)}` : "Para mim"}</span>
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      <SelectItem value="eu">Para mim</SelectItem>
+                      {equipe.filter((p) => p.id !== user?.id && p.nome_completo).map((p) => (
+                        <SelectItem key={p.id} value={p.id}>{nomeDe(p.id)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : compartilhada && (
                   <span className="max-w-[150px] shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
                     title={minha ? "Você marcou esta pessoa" : "Quem marcou você"}>
                     {minha ? `Para ${nomeDe(t.responsavel_id)}` : `De ${nomeDe(t.created_by)}`}

@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -32,6 +32,30 @@ export function explicarAviso({ data, hora, repete, ate }: Omit<NovaTarefaPessoa
   if (!data) return null;
   const dia = format(parseLocalDate(data) ?? new Date(data), "dd/MM");
   return hora ? `O Sigma avisa em ${dia} às ${h}.` : `Para ${dia}, sem aviso de hora.`;
+}
+
+export type Membro = { id: string; nome_completo: string | null };
+
+/** Equipe ativa para marcar numa tarefa pessoal (lista de tarefas e "Virar tarefa" da nota e da pauta). */
+export function useEquipeAtiva() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["tarefas-pessoais-equipe"],
+    enabled: !!user?.id,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("profiles").select("id, nome_completo")
+        .eq("status", "ativo").order("nome_completo").order("id");
+      if (error) throw error;
+      return (data ?? []) as Membro[];
+    },
+  });
+}
+
+/** "Ana Paula Souza" vira "Ana Paula"; sem nome, "Alguém". */
+export function nomeCurto(nome: string | null | undefined): string {
+  const n = (nome ?? "").trim();
+  return n ? n.split(/\s+/).slice(0, 2).map((x) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(" ") : "Alguém";
 }
 
 export function useCriarTarefaPessoal() {
