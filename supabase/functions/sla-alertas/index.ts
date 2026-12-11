@@ -352,8 +352,8 @@ async function checarExames(admin: any, forcar = false, unidades = UNIDADES, tes
           else fila.push({ e, passo, pessoa, tipo, modelo, params, linha, unidade: un, origem, hh, tempo });
         }
       }
-      const contatos = agoraPassos.filter((p) => p.destino === "contato");
-      if (vencido && contatos.length) emails.push(`${linha}. Ninguém assumiu; avisado(s): ${contatos.map((p) => p.contato_nome).join(", ")}.`);
+      // Vencido com a coordenação avisada não vai mais para o e-mail de hora em hora (Wagner e Raul, 11/12: "tá demais"):
+      // a coordenação já recebeu o WhatsApp/ligação do passo, e a contagem do dia sai no e-mail das 7h.
     }
   }
   res.push(...await dispararRodada(admin, sender, fila, testeDestino, emails, variosAprovado));
@@ -474,7 +474,9 @@ async function avisarAssumidosVencidos(admin: any, sender: any, unidade: string,
       await enviarTexto(sender, alvo.telefone,
         `SLA de laudo: ${linha}. Você assumiu este laudo, mas o prazo venceu há ${atraso} e o exame ainda está sem laudo no PACS. Confira, por favor.`);
     }
-    emails.push(`${linha}: assumido por ${nome}, mas o prazo venceu há ${atraso} e o laudo ainda não saiu.`);
+    // E-mail de hora em hora só quando ninguém recebeu o WhatsApp (sem telefone de quem assumiu). Com WhatsApp, a
+    // linha sai só como total no e-mail das 7h (11/12: "tá demais").
+    if (!alvo) emails.push(`${linha}: assumido por ${nome}, mas o prazo venceu há ${atraso} e o laudo ainda não saiu (sem telefone para avisar).`);
     out.push({ exame: e.id, assumido_vencido: true, para: alvo?.nome ?? null, alerta: al?.id });
   }
   return out;
@@ -537,8 +539,16 @@ async function indicadores(admin: any, unidades = UNIDADES, agora = new Date(), 
       for (const a of data ?? []) alertas.push({ exame_id: a.exame_id, criado_em: a.criado_em, assumido_em: assumido.get(a.exame_id) ?? null });
     }
     const ind = calcularIndicadores(exames, alertas, agora);
-    textos.push(textoIndicadores(ind, NOME_UNIDADE[unidade] ?? unidade, periodo));
-    res.push({ unidade, ...ind });
+    // Assumidos que venceram sem laudo saíram do e-mail de hora em hora (11/12): o total do dia entra aqui.
+    let assumidosVencidos = 0;
+    for (let i = 0; i < ids.length; i += 200) {
+      const { count } = await admin.from("sla_alertas").select("id", { count: "exact", head: true })
+        .in("exame_id", ids.slice(i, i + 200)).eq("tipo", "assumido_vencido");
+      assumidosVencidos += count ?? 0;
+    }
+    const texto = textoIndicadores(ind, NOME_UNIDADE[unidade] ?? unidade, periodo);
+    textos.push(ind.total ? `${texto}\nAssumidos que venceram sem laudo: ${assumidosVencidos}.` : texto);
+    res.push({ unidade, ...ind, assumidosVencidos });
   }
   // enviar = false: só calcula (conferência manual sem mandar e-mail à coordenação).
   const email = enviar && await emailar(`SLA de laudos: indicadores de ${periodo}`, textos.join("\n\n") + "\n\nDetalhe em Sigma › Radiologia › SLA ao vivo.");
@@ -607,7 +617,9 @@ async function avisarEstacao(unidade: string, evento: "parou" | "continua" | "vo
 
 // E-mail da coordenação sobre exames (26/11, Raul: "muito e-mail"): saía um a cada rodada de 2 min (15 num dia), com o
 // mesmo exame repetido. Agora as linhas da rodada vão para uma fila (config sla_email_fila) e sai no máximo 1 e-mail por
-// hora, com uma linha por exame (a mais recente) e a falta de escala agrupada por modalidade.
+// hora, com uma linha por exame (a mais recente) e a falta de escala agrupada por modalidade. Desde 11/12 só entra o que
+// pede ação da coordenação: aviso que falhou (WhatsApp/ligação não saiu) e exame sem ninguém na escala. Vencido e
+// assumido que venceu ficam só na contagem do e-mail das 7h.
 const INTERVALO_EMAIL_SLA_MIN = 60;
 async function emailResumoSla(admin: any, novas: string[]) {
   let fila: { linhas: string[]; ultimo: string | null } = { linhas: [], ultimo: null };
